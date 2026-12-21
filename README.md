@@ -50,7 +50,7 @@ python -c "import torch,platform; print(platform.machine(), torch.__version__, t
 python evaluate.py --device mps --episodes 1 --render
 ```
 
-화면이 없는 서버에서는 `--render`를 생략하세요.
+화면 출력 시 기본적으로 첫 번째 생명을 잃으면 해당 에피소드를 종료합니다. 화면이 없는 서버에서는 `--render`를 생략하세요.
 
 ### 2.2. 짧은 학습으로 동작 점검 (선택)
 
@@ -116,21 +116,45 @@ tensorboard --logdir runs
 평가할 학습 실행의 시작 로그에서 `run=runs/...` 경로를 확인하고, 아래 명령의 `runs/RUN_ID` 부분을 해당 경로로 바꾸세요. 본 학습 모델을 평가하려면 동작 점검이 아닌 본 학습의 경로를 사용합니다.
 
 ```bash
-python evaluate.py --device mps --weights runs/RUN_ID/latest.pt --episodes 10 --render
+python evaluate.py --device mps --weights runs/RUN_ID/latest.pt --episodes 1 --render
 ```
 
 - `latest.pt`에 저장된 DQN의 가중치를 불러옵니다.
 - 게임 시작 및 생명을 잃은 직후에는 FIRE를 실행하고, 그 외에는 Q값이 가장 높은 행동을 선택합니다.
-- 10개 에피소드의 점수와 전체 평균 점수를 출력합니다.
-- `--render` 옵션으로 실제 게임 화면을 관찰합니다.
+- 에피소드별 점수와 전체 평균 점수를 출력합니다.
+- `--render` 옵션으로 실제 게임 화면을 관찰합니다. 기본적으로 첫 번째 생명을 잃으면 에피소드를 종료합니다.
 - 평가 과정에서는 가중치를 업데이트하지 않습니다.
+
+
+렌더링을 사용하는지에 따라 기본 평가 종료 조건이 달라집니다.
+
+| 실행 옵션 | 평가 종료 조건 |
+| --- | --- |
+| `--render` | 첫 번째 생명 손실, 게임 종료 또는 시간 제한 |
+| 렌더링 없음 | 게임 종료(모든 생명 손실 등) 또는 시간 제한 |
+| `--render --full-game` | 화면을 보면서 전체 게임 평가 |
+| `--single-life` | 첫 번째 생명 손실 시 종료 (렌더링 여부 무관) |
+
+화면을 보면서도 생명이 모두 소진될 때까지 평가하려면 `--full-game`을 지정하세요.
+
+```bash
+python evaluate.py --device mps --weights runs/RUN_ID/latest.pt --episodes 1 --render --full-game
+```
+
+기존 DQN 연구 결과나 이전의 전체 게임 평가 점수와 비교하려면 화면 출력 없이 전체 게임 평가를 수행합니다.
+
+```bash
+python evaluate.py --device mps --weights runs/RUN_ID/latest.pt --episodes 10
+```
+
+평가에서는 게임 자체의 생명 수나 학습 환경을 바꾸지 않습니다. 생명 1개 평가의 경우 화면에 남은 생명이 표시되더라도 첫 손실 시점에 에피소드를 종료하며, 전체 게임 점수와 생명 1개 점수는 직접 비교하지 않습니다.
 
 **학습이 완전히 종료될 때까지 기다릴 필요는 없습니다.** 첫 `latest.pt`가 저장된 이후에는 학습 중에도 다른 터미널에서 평가를 실행할 수 있습니다. 평가를 시작할 때 불러온 가중치로 해당 평가를 수행합니다.
 
 학습 전 무작위 정책과 점수를 비교하고 싶다면 아래 명령으로 동일한 기본 평가 seed와 에피소드 수를 사용합니다.
 
 ```bash
-python evaluate.py --device mps --episodes 10 --render
+python evaluate.py --device mps --episodes 10
 ```
 
 ### 3.2. 학습 스텝별 가중치 일괄 평가
@@ -138,7 +162,7 @@ python evaluate.py --device mps --episodes 10 --render
 중간에 저장한 가중치를 모두 평가하면 학습량에 따른 게임 실력의 변화를 확인할 수 있습니다. 특정 시점의 플레이만 관찰하려면 3.1의 `--weights`에 해당 스텝 파일을 지정합니다.
 
 ```bash
-python evaluate.py --device mps --weights runs/RUN_ID/checkpoints/step_00100000.pt --episodes 10 --render
+python evaluate.py --device mps --weights runs/RUN_ID/checkpoints/step_00100000.pt --episodes 1 --render
 ```
 
 다음 명령은 모든 스텝별 가중치를 스텝 순서로 불러와 각각 10개의 에피소드를 평가합니다. 모든 모델에 동일한 평가 seed를 적용하고 가중치는 변경하지 않습니다. 일괄 평가를 시작할 때 저장되어 있는 가중치만 평가하며, 이후 학습 중 새로 저장된 가중치를 포함하려면 다시 실행합니다.
@@ -147,16 +171,20 @@ python evaluate.py --device mps --weights runs/RUN_ID/checkpoints/step_00100000.
 python evaluate.py --device mps --checkpoints runs/RUN_ID/checkpoints --episodes 10 --seed 1000
 ```
 
-일괄 평가에는 화면 출력이 필요하지 않아 `--render`를 생략합니다. 가중치 100개를 평가하면 총 1,000개의 에피소드가 실행되므로 시간이 걸릴 수 있습니다. 짧은 동작 점검의 가중치나 `--episodes 1`로 먼저 확인할 수 있습니다.
+일괄 평가에는 화면 출력이 필요하지 않아 `--render`를 생략합니다. 따라서 기본값은 기존과 동일한 전체 게임 평가입니다. 가중치 100개를 평가하면 총 1,000개의 에피소드가 실행되므로 시간이 걸릴 수 있습니다. 짧은 동작 점검의 가중치나 `--episodes 1`로 먼저 확인할 수 있습니다.
 
-평가 결과는 실행마다 별도 디렉터리에 저장됩니다.
+평가 결과는 실행마다 별도 디렉터리에 저장되며, 평가 종료 조건별로 경로를 구분합니다.
 
-- `runs/RUN_ID/evaluation/EVAL_ID/checkpoint_scores.csv`: 학습 스텝, 가중치 경로, 평가 seed와 에피소드 수, 평균 점수, 표준편차, 최저 및 최고 점수.
+- `runs/RUN_ID/evaluation/full_game/EVAL_ID/checkpoint_scores.csv`: 전체 게임 평가 결과.
+- `runs/RUN_ID/evaluation/single_life/EVAL_ID/checkpoint_scores.csv`: 생명 1개 평가 결과.
+- CSV에는 학습 스텝, 가중치 경로, 평가 seed와 에피소드 수, 평가 모드(`evaluation_mode`), 평균 점수, 표준편차, 최저 및 최고 점수를 저장합니다.
 - 같은 디렉터리의 TensorBoard 로그: `eval/mean_score`, `eval/std_score`, `eval/min_score`, `eval/max_score`를 학습 스텝별로 기록합니다.
 
 ```bash
-tensorboard --logdir runs/RUN_ID/evaluation
+tensorboard --logdir runs/RUN_ID/evaluation/full_game
 ```
+
+생명 1개 평가 기록을 보려면 TensorBoard 경로의 `full_game`을 `single_life`로 변경하세요. 이전 버전의 전체 게임 평가 결과는 기존 `evaluation/EVAL_ID/`에 그대로 남습니다.
 
 TensorBoard에서 `eval/mean_score`를 선택하면 가중치를 저장한 각 학습 스텝에서 평가한 평균 게임 점수의 변화를 그래프로 확인할 수 있습니다. 단, 평균 점수가 높다고 해서 항상 이후 스텝에서도 성능이 향상되는 것은 아닙니다.
 

@@ -63,15 +63,17 @@ class TestCheckpoints(unittest.TestCase):
                 output = evaluate_checkpoints(root, device, episodes=2, seed=1000)
 
             self.assertEqual([call.args for call in mocked.call_args_list], [
-                (root / "step_2.pt", device, 2, 1000, False),
-                (root / "step_10.pt", device, 2, 1000, False),
+                (root / "step_2.pt", device, 2, 1000, False, False),
+                (root / "step_10.pt", device, 2, 1000, False, False),
             ])
+            self.assertEqual(output.parent.name, "full_game")
             with (output / "checkpoint_scores.csv").open(newline="", encoding="utf-8") as f:
                 rows = list(csv.DictReader(f))
             self.assertEqual([int(r["step"]) for r in rows], [2, 10])
             self.assertEqual([float(r["mean_score"]) for r in rows], [3.0, 12.0])
             self.assertEqual([float(r["std_score"]) for r in rows], [1.0, 2.0])
             self.assertTrue(all(r["seed"] == "1000" and r["episodes"] == "2" for r in rows))
+            self.assertTrue(all(r["evaluation_mode"] == "full_game" for r in rows))
             events = EventAccumulator(str(output)).Reload()
             self.assertEqual([(x.step, x.value) for x in events.Scalars("eval/mean_score")],
                              [(2, 3.0), (10, 12.0)])
