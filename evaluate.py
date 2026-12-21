@@ -12,7 +12,7 @@ from torch.utils.tensorboard import SummaryWriter
 from dqn import device_for, environment, greedy, network
 
 
-LIFE_LOSS_DELAY_SECONDS = 1.0
+LIFE_LOSS_DELAY_SECONDS = 0.5
 
 
 def evaluate(weights, device, episodes, seed, render=False):
