@@ -81,6 +81,37 @@ python train.py --device mps --full-game
 
 `--single-life`는 기본 학습 모드를 명시할 때 사용할 수 있습니다. 학습 시작 로그의 `mode=single_life` 또는 `mode=full_game`과 TensorBoard의 config에서 학습 기준을 확인할 수 있습니다.
 
+**좌우 이동 비용**
+
+기본적으로 벽돌을 깨서 높은 점수를 얻되 불필요한 좌우 이동을 줄이도록 학습합니다. 기존 DQN처럼 게임 보상을 `-1`, `0`, `1`로 clipping한 뒤, LEFT 또는 RIGHT 이동 명령을 선택한 경우에만 `--movement-penalty`를 차감합니다. 기본값은 `0.005`입니다.
+
+```text
+학습 보상 = sign(게임 reward) - 이동 비용 × 이동 여부(0 또는 1)
+```
+
+| 행동 | 게임 reward | 학습 보상 (기본값) |
+| --- | ---: | ---: |
+| NOOP 또는 FIRE | 0 | 0 |
+| 좌우 이동 | 0 | -0.005 |
+| NOOP 또는 FIRE | 양수 | 1 |
+| 좌우 이동 | 양수 | 0.995 |
+
+이동 비용은 실제 발판의 픽셀 이동 거리가 아니라 **좌우 이동 명령을 선택한 횟수**에 적용됩니다. 한 명령은 기존과 동일하게 4프레임 동안 반복합니다. 게임 점수 및 평가 점수에는 이동 비용을 적용하지 않습니다.
+
+다음 명령은 이동 비용을 명시하여 학습합니다.
+
+```bash
+python train.py --device mps --movement-penalty 0.005
+```
+
+이동 비용 없이 기존 DQN 보상으로 비교 학습하려면 다음과 같이 실행합니다.
+
+```bash
+python train.py --device mps --movement-penalty 0
+```
+
+비용이 너무 크면 에이전트가 공을 받기 위한 이동마저 피할 수 있습니다. 기본값은 실험용 초기 설정이며, 같은 생명 조건과 평가 seed를 사용해 점수와 이동 비율을 함께 비교하여 비용을 조절합니다.
+
 공통 학습 로직은 다음과 같습니다.
 
 - ε-greedy 정책으로 행동을 선택하고, 전이를 Replay Buffer에 저장합니다.
@@ -122,7 +153,7 @@ CUDA 서버에서는 `--device cuda`, CPU에서는 `--device cpu`를 사용하�
 tensorboard --logdir runs
 ```
 
-에피소드별 원점수, 최근 최대 100에피소드 평균, 에피소드 길이, 손실, 선택 행동의 평균 Q값, 탐색률, 초당 스텝 수를 기록합니다. 에피소드 지표는 첫 에피소드가 끝난 뒤 표시됩니다. 생명 1개 학습과 전체 게임 학습의 에피소드 점수는 직접 비교하지 않습니다. 학습 중 게임 점수에는 ε-greedy 탐색의 영향도 포함되므로, 학습된 모델의 성능은 평가 단계에서 별도로 확인합니다.
+에피소드별 원점수, 최근 최대 100에피소드 평균, 에피소드 길이, 손실, 선택 행동의 평균 Q값, 탐색률, 초당 스텝 수를 기록합니다. 이동 비용이 적용된 학습 보상은 `episode/learning_reward`, 이동 명령 횟수는 `episode/moves`, 전체 행동 중 이동 명령 비율은 `episode/move_ratio`로 구분하여 기록합니다. 에피소드 지표는 첫 에피소드가 끝난 뒤 표시됩니다. 생명 1개 학습과 전체 게임 학습의 에피소드 점수는 직접 비교하지 않습니다. 학습 중 게임 점수에는 ε-greedy 탐색의 영향도 포함되므로, 학습된 모델의 성능은 평가 단계에서 별도로 확인합니다.
 
 ## 3. 학습된 모델 평가 (Evaluate)
 
@@ -136,7 +167,7 @@ python evaluate.py --device mps --weights runs/RUN_ID/latest.pt --episodes 1 --r
 
 - `latest.pt`에 저장된 DQN의 가중치를 불러옵니다.
 - 게임 시작 및 생명을 잃은 직후에는 FIRE를 실행하고, 그 외에는 Q값이 가장 높은 행동을 선택합니다.
-- 에피소드별 점수와 전체 평균 점수를 출력합니다.
+- 에피소드별 원점수, 이동 명령 횟수와 비율, 전체 평균 점수와 평균 이동 지표를 출력합니다.
 - `--render` 옵션으로 실제 게임 화면을 관찰합니다. 학습과 동일하게 화면 출력 여부와 관계없이 생명 1개 평가가 기본입니다.
 - 평가 과정에서는 가중치를 업데이트하지 않습니다.
 
@@ -192,8 +223,8 @@ python evaluate.py --device mps --checkpoints runs/RUN_ID/checkpoints --episodes
 
 - `runs/RUN_ID/evaluation/full_game/EVAL_ID/checkpoint_scores.csv`: 전체 게임 평가 결과.
 - `runs/RUN_ID/evaluation/single_life/EVAL_ID/checkpoint_scores.csv`: 생명 1개 평가 결과.
-- CSV에는 학습 스텝, 가중치 경로, 평가 seed와 에피소드 수, 평가 모드(`evaluation_mode`), 평균 점수, 표준편차, 최저 및 최고 점수를 저장합니다.
-- 같은 디렉터리의 TensorBoard 로그: `eval/mean_score`, `eval/std_score`, `eval/min_score`, `eval/max_score`를 학습 스텝별로 기록합니다.
+- CSV에는 학습 스텝, 가중치 경로, 평가 seed와 에피소드 수, 평가 모드(`evaluation_mode`), 평균 점수, 표준편차, 최저 및 최고 점수, 평균 이동 명령 횟수(`mean_moves`), 평균 에피소드 길이(`mean_length`), 에피소드별 이동 명령 비율의 평균(`mean_move_ratio`)을 저장합니다.
+- 같은 디렉터리의 TensorBoard 로그: `eval/mean_score`, `eval/std_score`, `eval/min_score`, `eval/max_score`, `eval/mean_moves`, `eval/mean_length`, `eval/mean_move_ratio`를 학습 스텝별로 기록합니다.
 
 ```bash
 tensorboard --logdir runs/RUN_ID/evaluation/single_life
@@ -201,7 +232,7 @@ tensorboard --logdir runs/RUN_ID/evaluation/single_life
 
 전체 게임 평가 기록을 보려면 TensorBoard 경로의 `single_life`를 `full_game`으로 변경하세요. 이전 버전의 전체 게임 평가 결과는 기존 `evaluation/EVAL_ID/`에 그대로 남습니다.
 
-TensorBoard에서 `eval/mean_score`를 선택하면 가중치를 저장한 각 학습 스텝에서 평가한 평균 게임 점수의 변화를 그래프로 확인할 수 있습니다. 단, 평균 점수가 높다고 해서 항상 이후 스텝에서도 성능이 향상되는 것은 아닙니다.
+TensorBoard에서 `eval/mean_score`를 선택하면 가중치를 저장한 각 학습 스텝에서 평가한 평균 게임 점수의 변화를 그래프로 확인할 수 있습니다. 평균 점수가 높고 `eval/mean_move_ratio`가 낮은 체크포인트를 비교하면 불필요한 이동이 감소했는지 판단할 수 있습니다. 짧게 생존하여 이동 횟수가 줄어든 경우를 구분하려면 에피소드 길이와 비율도 함께 확인합니다. 단, 평균 점수가 높다고 해서 항상 이후 스텝에서도 성능이 향상되는 것은 아닙니다.
 
 ### 3.3. 저장된 가중치에서 새 학습 시작 (선택)
 
@@ -221,7 +252,7 @@ python train.py --device mps --weights runs/RUN_ID/latest.pt
 2. network는 4 × 84 × 84 입력을 합성곱 3개와 완전연결층 2개에 통과시켜 행동별 Q값을 출력합니다.
 3. train.py에서 시작 시점에는 FIRE를 실행합니다. 기본 생명 1개 학습에서는 생명 손실이 terminal 전이가 되며 새 게임을 시작합니다. 전체 게임 학습에서는 생명을 잃은 직후 다음 공을 FIRE로 발사합니다. 나머지 시점에는 ε-greedy를 사용합니다. 처음 5만 스텝은 무작위로 탐색하고 이후 100만 스텝 동안 ε을 1에서 0.1까지 줄입니다.
 4. Replay는 현재와 다음 프레임을 uint8로 저장합니다. 기본 10만 전이의 화면 데이터는 약 1.41 GB입니다. 메모리가 부족하면 --capacity 50000으로 줄일 수 있습니다.
-5. update는 보상의 부호만 사용하고 할인율 0.99로 TD 목표를 계산합니다. terminal 전이에서는 미래 Q값을 제외합니다. 4스텝마다 32개 전이를 뽑아 Huber 손실로 학습하며 Adam 학습률은 0.0001입니다. 1만 스텝마다 타깃 신경망을 동기화합니다. 기본 학습 길이는 행동 선택 기준 1천만 스텝입니다.
+5. train.py의 learning_reward는 게임 보상을 clipping한 뒤 이동 비용을 차감하고 Replay Buffer에는 이 값을 그대로 저장합니다. update는 이 학습 보상과 할인율 0.99로 TD 목표를 계산합니다. terminal 전이에서는 미래 Q값을 제외합니다. 4스텝마다 32개 전이를 뽑아 Huber 손실로 학습하며 Adam 학습률은 0.0001입니다. 1만 스텝마다 타깃 신경망을 동기화합니다. 기본 학습 길이는 행동 선택 기준 1천만 스텝입니다.
 
 6. train.py의 save_weights에서 학습 스텝별 가중치 파일을 보존하고 latest.pt를 갱신합니다.
 7. evaluate.py의 evaluate는 개별 모델을 평가하고, evaluate_checkpoints는 저장된 가중치를 스텝 순서로 평가하여 성능을 비교합니다.

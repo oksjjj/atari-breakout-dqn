@@ -4,12 +4,13 @@ from unittest.mock import MagicMock, call, patch
 
 import numpy as np
 
-from dqn import Replay
-from train import train
+from dqn import Replay, movement_actions
+from train import DEFAULT_MOVEMENT_PENALTY, learning_reward, train
 
 
 class TestLifeTraining(unittest.TestCase):
-    def run_training(self, single_life, done=False, timeout=False, life_lost=True):
+    def run_training(self, single_life, done=False, timeout=False, life_lost=True,
+                     movement_penalty=DEFAULT_MOVEMENT_PENALTY):
         def frame(value):
             return np.full((4, 84, 84), value, dtype=np.uint8)
 
@@ -29,7 +30,8 @@ class TestLifeTraining(unittest.TestCase):
         replay = Replay(40)
         writer = MagicMock()
         args = Namespace(device="cpu", seed=42, steps=3, capacity=40, warmup=32,
-                         weights=None, save_interval=100, single_life=single_life)
+                         weights=None, save_interval=100, single_life=single_life,
+                         movement_penalty=movement_penalty)
         with patch("train.device_for", return_value="cpu"), \
                 patch("train.environment", return_value=env), \
                 patch("train.network"), patch("train.torch.manual_seed"), \
@@ -72,3 +74,28 @@ class TestLifeTraining(unittest.TestCase):
                 self.assertEqual(env.reset.call_count, 2)
                 self.assertEqual(replay.terminal[:3].tolist(), [0, 1, 0])
                 self.assertEqual(replay.start[:3].tolist(), [0, 0, 2])
+
+
+    def test_reward_clipping_precedes_movement_penalty(self):
+        penalty = DEFAULT_MOVEMENT_PENALTY
+        self.assertEqual(learning_reward(7, False, penalty), 1.0)
+        self.assertAlmostEqual(learning_reward(7, True, penalty), 1.0 - penalty)
+        self.assertAlmostEqual(learning_reward(0, True, penalty), -penalty)
+        self.assertEqual(learning_reward(0, False, penalty), 0.0)
+        self.assertEqual(learning_reward(7, True, 0.0), 1.0)
+        self.assertEqual(learning_reward(-2, False, penalty), -1.0)
+        self.assertEqual(movement_actions(["NOOP", "FIRE", "LEFT", "RIGHT"]), {2, 3})
+
+    def test_movement_penalty_is_preserved_in_replay_and_not_game_score(self):
+        _, replay, writer = self.run_training(single_life=True)
+        np.testing.assert_allclose(replay.rewards[:3], [1.0, 1.0 - DEFAULT_MOVEMENT_PENALTY, 1.0])
+        self.assertIn(call("episode/score", 3, 2), writer.add_scalar.call_args_list)
+        self.assertIn(call("episode/moves", 1, 2), writer.add_scalar.call_args_list)
+        self.assertIn(call("episode/move_ratio", 0.5, 2), writer.add_scalar.call_args_list)
+        reward_log = next(c.args[1] for c in writer.add_scalar.call_args_list
+                          if c.args[0] == "episode/learning_reward")
+        self.assertAlmostEqual(reward_log, 2.0 - DEFAULT_MOVEMENT_PENALTY)
+
+    def test_zero_penalty_preserves_original_clipped_rewards(self):
+        _, replay, _ = self.run_training(single_life=True, movement_penalty=0.0)
+        np.testing.assert_allclose(replay.rewards[:3], [1, 1, 1])

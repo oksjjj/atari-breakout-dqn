@@ -24,6 +24,12 @@ def environment(render=False):
     return gym.wrappers.FrameStackObservation(env, stack_size=4)
 
 
+def movement_actions(action_meanings):
+    """좌우 이동 명령에 해당하는 action ID를 반환한다."""
+    return {i for i, name in enumerate(action_meanings)
+            if "LEFT" in name or "RIGHT" in name}
+
+
 def network(actions):
     return nn.Sequential(
         nn.Conv2d(4, 32, 8, 4), nn.ReLU(),
@@ -62,7 +68,8 @@ class Replay:
         self.frames[i], self.following[i] = state[-1], nxt[-1]
         self.start[i] = self.first
         self.actions[i] = action
-        self.rewards[i] = np.sign(reward)
+        # 호출부에서 계산한 학습 보상을 다시 clipping하지 않고 그대로 보존한다.
+        self.rewards[i] = reward
         self.terminal[i] = terminated
         self.count += 1
         if terminated or truncated:

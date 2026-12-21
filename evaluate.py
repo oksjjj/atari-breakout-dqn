@@ -8,13 +8,13 @@ import numpy as np
 import torch
 from torch.utils.tensorboard import SummaryWriter
 
-from dqn import device_for, environment, greedy, network
+from dqn import device_for, environment, greedy, movement_actions, network
 
 
 def evaluate(weights, device, episodes, seed, render=False, single_life=True):
-    """저장된 가중치 또는 무작위 정책으로 평가하고 에피소드별 점수를 반환한다."""
+    """저장된 가중치 또는 무작위 정책의 점수와 이동 행동을 평가한다."""
     mode = "single_life" if single_life else "full_game"
-    scores = []
+    scores, moves_all, lengths = [], [], []
     with environment(render) as env:
         env.action_space.seed(seed)
         model = None
@@ -23,12 +23,14 @@ def evaluate(weights, device, episodes, seed, render=False, single_life=True):
             model.load_state_dict(torch.load(weights, map_location="cpu", weights_only=True))
             model.to(device).eval()
         print(f"device={device} policy={'greedy' if model else 'random'} mode={mode}")
-        fire = env.unwrapped.get_action_meanings().index("FIRE")
+        action_meanings = env.unwrapped.get_action_meanings()
+        fire = action_meanings.index("FIRE")
+        move_actions = movement_actions(action_meanings)
         for episode in range(episodes):
             # 모든 가중치를 동일한 seed의 에피소드로 평가한다.
             state, info = env.reset(seed=seed + episode)
             launch = True
-            score = 0
+            score = moves = length = 0
             while True:
                 if launch:
                     action = fire
@@ -38,16 +40,30 @@ def evaluate(weights, device, episodes, seed, render=False, single_life=True):
                     action = greedy(model, state, device)
                 state, reward, done, timeout, new_info = env.step(action)
                 score += reward
+                moves += int(action in move_actions)
+                length += 1
                 launch = new_info["lives"] < info["lives"]
                 info = new_info
                 # 생명 1개 평가에서는 공을 놓친 시점의 점수까지 계산하고 종료한다.
                 # 전체 게임 평가에서는 남은 생명이 있으면 다음 스텝에 FIRE를 실행한다.
                 if done or timeout or (single_life and launch):
                     break
-            print(f"episode={episode + 1} score={score}")
+            print(f"episode={episode + 1} score={score} moves={moves} move_ratio={moves / length:.3f}")
             scores.append(score)
-    print(f"mean={np.mean(scores):.2f}")
-    return scores
+            moves_all.append(moves)
+            lengths.append(length)
+
+    # 점수에는 학습용 이동 비용을 적용하지 않는다. 이동량은 별도 지표로 비교한다.
+    metrics = {"mean_score": float(np.mean(scores)),
+               "std_score": float(np.std(scores)),
+               "min_score": float(np.min(scores)),
+               "max_score": float(np.max(scores)),
+               "mean_moves": float(np.mean(moves_all)),
+               "mean_length": float(np.mean(lengths)),
+               "mean_move_ratio": float(np.mean(np.asarray(moves_all) / np.asarray(lengths)))}
+    print(f"mean={metrics['mean_score']:.2f} mean_moves={metrics['mean_moves']:.2f} "
+          f"mean_move_ratio={metrics['mean_move_ratio']:.3f}")
+    return metrics
 
 
 def list_checkpoints(checkpoint_dir):
@@ -77,7 +93,7 @@ def evaluate_checkpoints(checkpoint_dir, device, episodes, seed, render=False, s
     output.mkdir(parents=True)
     csv_path = output / "checkpoint_scores.csv"
     fields = ["step", "weights", "seed", "episodes", "evaluation_mode", "mean_score",
-              "std_score", "min_score", "max_score"]
+              "std_score", "min_score", "max_score", "mean_moves", "mean_length", "mean_move_ratio"]
     with csv_path.open("w", encoding="utf-8", newline="") as file, \
             SummaryWriter(str(output)) as writer:
         rows = csv.DictWriter(file, fieldnames=fields)
@@ -87,12 +103,7 @@ def evaluate_checkpoints(checkpoint_dir, device, episodes, seed, render=False, s
 
         for step, weights in checkpoints:
             print(f"step={step} weights={weights}", flush=True)
-            scores = evaluate(weights, device, episodes, seed, render, single_life)
-            # 에피소드별 원점수의 평균과 분산 정도, 최솟값과 최댓값을 비교한다.
-            metrics = {"mean_score": float(np.mean(scores)),
-                       "std_score": float(np.std(scores)),
-                       "min_score": float(np.min(scores)),
-                       "max_score": float(np.max(scores))}
+            metrics = evaluate(weights, device, episodes, seed, render, single_life)
             rows.writerow({"step": step, "weights": str(weights), "seed": seed,
                            "episodes": episodes, "evaluation_mode": mode, **metrics})
             for name, value in metrics.items():

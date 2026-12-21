@@ -10,10 +10,16 @@ import numpy as np
 import torch
 from torch.utils.tensorboard import SummaryWriter
 
-from dqn import Replay, device_for, environment, greedy, network, update
+from dqn import Replay, device_for, environment, greedy, movement_actions, network, update
 
 
 DEFAULT_SAVE_INTERVAL = 100_000
+DEFAULT_MOVEMENT_PENALTY = 0.005
+
+
+def learning_reward(score_reward, moved, movement_penalty):
+    """원래 DQN의 reward clipping 이후 좌우 이동 비용을 차감한다."""
+    return float(np.sign(score_reward)) - movement_penalty * moved
 
 
 def save_weights(model, run, step):
@@ -41,7 +47,7 @@ def train(args):
     torch.manual_seed(args.seed)
     run = Path("runs") / datetime.now().strftime("%Y%m%d-%H%M%S-%f")
     mode = "single_life" if args.single_life else "full_game"
-    print(f"device={device} run={run} mode={mode}", flush=True)
+    print(f"device={device} run={run} mode={mode} movement_penalty={args.movement_penalty}", flush=True)
     env = environment()
     env.action_space.seed(args.seed)
     model = network(env.action_space.n)
@@ -53,9 +59,12 @@ def train(args):
     replay = Replay(args.capacity)
     scores = deque(maxlen=100)
     state, info = env.reset(seed=args.seed)
-    fire = env.unwrapped.get_action_meanings().index("FIRE")
+    action_meanings = env.unwrapped.get_action_meanings()
+    fire = action_meanings.index("FIRE")
+    move_actions = movement_actions(action_meanings)
     launch = True
-    score = length = 0
+    score = length = moves = 0
+    episode_learning_reward = 0.0
     start = monotonic()
     with SummaryWriter(str(run)) as writer:
         writer.add_text("config", str(vars(args)))
@@ -72,10 +81,15 @@ def train(args):
             # 생명 1개 학습: 첫 생명 손실을 terminal로 저장하여 이후 보상을 TD 목표에 더하지 않는다.
             # 전체 게임 학습: 환경에서 실제로 게임 종료를 알렸을 때만 terminal로 저장한다.
             terminal = done or (args.single_life and life_lost)
-            replay.add(state, action, reward, nxt, terminal, timeout)
+            # 실제 게임 점수는 유지하고, 가중치 업데이트에만 이동 비용을 반영한다.
+            moved = action in move_actions
+            train_reward = learning_reward(reward, moved, args.movement_penalty)
+            replay.add(state, action, train_reward, nxt, terminal, timeout)
             launch = life_lost
             state, info = nxt, new_info
             score += reward
+            episode_learning_reward += train_reward
+            moves += int(moved)
             length += 1
             if terminal or timeout:
                 # 에피소드가 끝나면 남은 생명이나 벽돌 상태를 이어가지 않고 새 게임을 시작한다.
@@ -83,7 +97,11 @@ def train(args):
                 writer.add_scalar("episode/score", score, step)
                 writer.add_scalar("episode/mean100", np.mean(scores), step)
                 writer.add_scalar("episode/length", length, step)
-                score = length = 0
+                writer.add_scalar("episode/moves", moves, step)
+                writer.add_scalar("episode/move_ratio", moves / length, step)
+                writer.add_scalar("episode/learning_reward", episode_learning_reward, step)
+                score = length = moves = 0
+                episode_learning_reward = 0.0
                 state, info = env.reset()
                 launch = True
 
@@ -113,6 +131,8 @@ if __name__ == "__main__":
     parser.add_argument("--warmup", type=int, default=50_000)
     parser.add_argument("--seed", type=int, default=42)
     parser.add_argument("--weights")
+    parser.add_argument("--movement-penalty", type=float, default=DEFAULT_MOVEMENT_PENALTY,
+                        help="좌우 이동 행동 1회당 학습 보상에서 차감하는 값 (기본값: %(default)s)")
     life_mode = parser.add_mutually_exclusive_group()
     life_mode.add_argument("--single-life", dest="single_life", action="store_true",
                            help="첫 번째 생명 손실 시 새 게임 시작 (기본값)")
@@ -126,4 +146,6 @@ if __name__ == "__main__":
         parser.error("steps >= 1, capacity >= 35, warmup >= 32")
     if args.save_interval < 1:
         parser.error("--save-interval은 1 이상이어야 합니다")
+    if not np.isfinite(args.movement_penalty) or args.movement_penalty < 0:
+        parser.error("--movement-penalty는 0 이상의 유한한 값이어야 합니다")
     train(args)
