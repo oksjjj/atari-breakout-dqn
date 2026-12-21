@@ -15,6 +15,19 @@ from dqn import Replay, device_for, environment, greedy, movement_actions, netwo
 
 DEFAULT_SAVE_INTERVAL = 100_000
 DEFAULT_MOVEMENT_PENALTY = 0.005
+DEFAULT_MOVEMENT_PENALTY_START = 1_000_000
+DEFAULT_MOVEMENT_PENALTY_RAMP_STEPS = 1_000_000
+
+
+def movement_penalty_at(step, max_penalty, start_step, ramp_steps):
+    """공을 받는 행동을 먼저 학습하도록 초기에는 이동 비용을 부과하지 않는다."""
+    if step <= start_step:
+        return 0.0
+    # 이후 지정한 기간에 걸쳐 최대 이동 비용까지 선형으로 증가시킨다.
+    # 증가 기간이 0이면 시작 시점 이후 곧바로 최대 비용을 적용한다.
+    if ramp_steps == 0:
+        return max_penalty
+    return max_penalty * min((step - start_step) / ramp_steps, 1.0)
 
 
 def learning_reward(score_reward, moved, movement_penalty):
@@ -47,7 +60,10 @@ def train(args):
     torch.manual_seed(args.seed)
     run = Path("runs") / datetime.now().strftime("%Y%m%d-%H%M%S-%f")
     mode = "single_life" if args.single_life else "full_game"
-    print(f"device={device} run={run} mode={mode} movement_penalty={args.movement_penalty}", flush=True)
+    print(f"device={device} run={run} mode={mode} "
+          f"movement_penalty_max={args.movement_penalty} "
+          f"penalty_start={args.movement_penalty_start} "
+          f"penalty_ramp_steps={args.movement_penalty_ramp_steps}", flush=True)
     env = environment()
     env.action_space.seed(args.seed)
     model = network(env.action_space.n)
@@ -83,7 +99,11 @@ def train(args):
             terminal = done or (args.single_life and life_lost)
             # 실제 게임 점수는 유지하고, 가중치 업데이트에만 이동 비용을 반영한다.
             moved = action in move_actions
-            train_reward = learning_reward(reward, moved, args.movement_penalty)
+            current_penalty = movement_penalty_at(
+                step, args.movement_penalty, args.movement_penalty_start,
+                args.movement_penalty_ramp_steps,
+            )
+            train_reward = learning_reward(reward, moved, current_penalty)
             replay.add(state, action, train_reward, nxt, terminal, timeout)
             launch = life_lost
             state, info = nxt, new_info
@@ -116,7 +136,9 @@ def train(args):
                 speed = step / (monotonic() - start)
                 writer.add_scalar("train/steps_per_second", speed, step)
                 writer.add_scalar("train/epsilon", epsilon, step)
-                print(f"step={step} eps={epsilon:.3f} steps/s={speed:.1f}", flush=True)
+                writer.add_scalar("train/movement_penalty", current_penalty, step)
+                print(f"step={step} eps={epsilon:.3f} "
+                      f"movement_penalty={current_penalty:.6f} steps/s={speed:.1f}", flush=True)
             if step % args.save_interval == 0 or step == args.steps:
                 checkpoint = save_weights(model, run, step)
                 print(f"step={step} checkpoint={checkpoint}", flush=True)
@@ -132,7 +154,13 @@ if __name__ == "__main__":
     parser.add_argument("--seed", type=int, default=42)
     parser.add_argument("--weights")
     parser.add_argument("--movement-penalty", type=float, default=DEFAULT_MOVEMENT_PENALTY,
-                        help="좌우 이동 행동 1회당 학습 보상에서 차감하는 값 (기본값: %(default)s)")
+                        help="좌우 이동 행동 1회당 최대 비용 (기본값: %(default)s)")
+    parser.add_argument("--movement-penalty-start", type=int,
+                        default=DEFAULT_MOVEMENT_PENALTY_START,
+                        help="이동 비용 없이 학습하는 초기 스텝 수 (기본값: %(default)s)")
+    parser.add_argument("--movement-penalty-ramp-steps", type=int,
+                        default=DEFAULT_MOVEMENT_PENALTY_RAMP_STEPS,
+                        help="이동 비용이 최대값에 도달하기까지의 증가 기간 (기본값: %(default)s)")
     life_mode = parser.add_mutually_exclusive_group()
     life_mode.add_argument("--single-life", dest="single_life", action="store_true",
                            help="첫 번째 생명 손실 시 새 게임 시작 (기본값)")
@@ -148,4 +176,8 @@ if __name__ == "__main__":
         parser.error("--save-interval은 1 이상이어야 합니다")
     if not np.isfinite(args.movement_penalty) or args.movement_penalty < 0:
         parser.error("--movement-penalty는 0 이상의 유한한 값이어야 합니다")
+    if args.movement_penalty_start < 0:
+        parser.error("--movement-penalty-start는 0 이상이어야 합니다")
+    if args.movement_penalty_ramp_steps < 0:
+        parser.error("--movement-penalty-ramp-steps는 0 이상이어야 합니다")
     train(args)

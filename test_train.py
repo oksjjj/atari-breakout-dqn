@@ -5,12 +5,20 @@ from unittest.mock import MagicMock, call, patch
 import numpy as np
 
 from dqn import Replay, movement_actions
-from train import DEFAULT_MOVEMENT_PENALTY, learning_reward, train
+from train import (
+    DEFAULT_MOVEMENT_PENALTY,
+    DEFAULT_MOVEMENT_PENALTY_RAMP_STEPS,
+    DEFAULT_MOVEMENT_PENALTY_START,
+    learning_reward,
+    movement_penalty_at,
+    train,
+)
 
 
 class TestLifeTraining(unittest.TestCase):
     def run_training(self, single_life, done=False, timeout=False, life_lost=True,
-                     movement_penalty=DEFAULT_MOVEMENT_PENALTY):
+                     movement_penalty=DEFAULT_MOVEMENT_PENALTY,
+                     movement_penalty_start=0, movement_penalty_ramp_steps=0):
         def frame(value):
             return np.full((4, 84, 84), value, dtype=np.uint8)
 
@@ -31,7 +39,9 @@ class TestLifeTraining(unittest.TestCase):
         writer = MagicMock()
         args = Namespace(device="cpu", seed=42, steps=3, capacity=40, warmup=32,
                          weights=None, save_interval=100, single_life=single_life,
-                         movement_penalty=movement_penalty)
+                         movement_penalty=movement_penalty,
+                         movement_penalty_start=movement_penalty_start,
+                         movement_penalty_ramp_steps=movement_penalty_ramp_steps)
         with patch("train.device_for", return_value="cpu"), \
                 patch("train.environment", return_value=env), \
                 patch("train.network"), patch("train.torch.manual_seed"), \
@@ -99,3 +109,35 @@ class TestLifeTraining(unittest.TestCase):
     def test_zero_penalty_preserves_original_clipped_rewards(self):
         _, replay, _ = self.run_training(single_life=True, movement_penalty=0.0)
         np.testing.assert_allclose(replay.rewards[:3], [1, 1, 1])
+
+    def test_default_penalty_schedule_boundaries(self):
+        start = DEFAULT_MOVEMENT_PENALTY_START
+        ramp = DEFAULT_MOVEMENT_PENALTY_RAMP_STEPS
+        maximum = DEFAULT_MOVEMENT_PENALTY
+        for step, expected in [(1, 0.0), (start, 0.0),
+                               (start + 1, maximum / ramp),
+                               (start + ramp // 2, maximum / 2),
+                               (start + ramp, maximum),
+                               (start + ramp + 1, maximum)]:
+            with self.subTest(step=step):
+                self.assertAlmostEqual(movement_penalty_at(step, maximum, start, ramp), expected)
+
+    def test_zero_ramp_applies_maximum_immediately_after_start(self):
+        self.assertEqual(movement_penalty_at(1, 0.005, 0, 0), 0.005)
+        self.assertEqual(movement_penalty_at(10, 0.005, 10, 0), 0.0)
+        self.assertEqual(movement_penalty_at(11, 0.005, 10, 0), 0.005)
+        self.assertEqual(movement_penalty_at(200, 0.0, 0, 100), 0.0)
+
+    def test_initial_steps_store_unpenalized_rewards(self):
+        _, replay, writer = self.run_training(single_life=True, movement_penalty_start=10)
+        np.testing.assert_allclose(replay.rewards[:3], [1, 1, 1])
+        self.assertIn(call("train/movement_penalty", 0.0, 3), writer.add_scalar.call_args_list)
+
+    def test_ramp_uses_current_penalty_in_replay_and_logs(self):
+        _, replay, writer = self.run_training(single_life=True, movement_penalty_start=1,
+                                               movement_penalty_ramp_steps=2)
+        np.testing.assert_allclose(replay.rewards[:3],
+                                   [1, 1 - DEFAULT_MOVEMENT_PENALTY / 2, 1])
+        self.assertIn(call("episode/score", 3, 2), writer.add_scalar.call_args_list)
+        self.assertIn(call("train/movement_penalty", DEFAULT_MOVEMENT_PENALTY, 3),
+                      writer.add_scalar.call_args_list)
