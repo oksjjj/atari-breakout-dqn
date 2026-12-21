@@ -50,7 +50,7 @@ python -c "import torch,platform; print(platform.machine(), torch.__version__, t
 python evaluate.py --device mps --episodes 1 --render
 ```
 
-화면 출력 시 기본적으로 첫 번째 생명을 잃으면 해당 에피소드를 종료합니다. 화면이 없는 서버에서는 `--render`를 생략하세요.
+기본적으로 생명이 모두 소진되어 게임이 종료될 때까지 플레이합니다. 첫 번째 생명 손실 시 종료하려면 `--single-life`를 추가합니다. 화면이 없는 서버에서는 `--render`를 생략하세요.
 
 ### 2.2. 짧은 학습으로 동작 점검 (선택)
 
@@ -122,23 +122,23 @@ python evaluate.py --device mps --weights runs/RUN_ID/latest.pt --episodes 1 --r
 - `latest.pt`에 저장된 DQN의 가중치를 불러옵니다.
 - 게임 시작 및 생명을 잃은 직후에는 FIRE를 실행하고, 그 외에는 Q값이 가장 높은 행동을 선택합니다.
 - 에피소드별 점수와 전체 평균 점수를 출력합니다.
-- `--render` 옵션으로 실제 게임 화면을 관찰합니다. 기본적으로 첫 번째 생명을 잃으면 에피소드를 종료합니다.
+- `--render` 옵션으로 실제 게임 화면을 관찰합니다. 화면 출력 여부와 관계없이 전체 게임 평가가 기본입니다.
 - 평가 과정에서는 가중치를 업데이트하지 않습니다.
 
 
-렌더링을 사용하는지에 따라 기본 평가 종료 조건이 달라집니다.
+화면 출력 여부와 관계없이 전체 게임 평가가 기본이며, `--single-life`를 명시한 경우에만 첫 번째 생명 손실 시 종료합니다.
 
 | 실행 옵션 | 평가 종료 조건 |
 | --- | --- |
-| `--render` | 첫 번째 생명 손실, 게임 종료 또는 시간 제한 |
+| `--render` | 전체 게임 종료 또는 시간 제한 (화면 출력) |
 | 렌더링 없음 | 게임 종료(모든 생명 손실 등) 또는 시간 제한 |
-| `--render --full-game` | 화면을 보면서 전체 게임 평가 |
+| `--render --single-life` | 첫 번째 생명 손실, 게임 종료 또는 시간 제한 (화면 출력) |
 | `--single-life` | 첫 번째 생명 손실 시 종료 (렌더링 여부 무관) |
 
-화면을 보면서도 생명이 모두 소진될 때까지 평가하려면 `--full-game`을 지정하세요.
+화면을 보면서 공을 처음 놓친 시점에 평가를 종료하려면 `--single-life`를 지정하세요. `--full-game`으로 전체 게임 평가를 명시할 수도 있습니다.
 
 ```bash
-python evaluate.py --device mps --weights runs/RUN_ID/latest.pt --episodes 1 --render --full-game
+python evaluate.py --device mps --weights runs/RUN_ID/latest.pt --episodes 1 --render --single-life
 ```
 
 기존 DQN 연구 결과나 이전의 전체 게임 평가 점수와 비교하려면 화면 출력 없이 전체 게임 평가를 수행합니다.

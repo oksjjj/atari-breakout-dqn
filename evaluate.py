@@ -11,11 +11,8 @@ from torch.utils.tensorboard import SummaryWriter
 from dqn import device_for, environment, greedy, network
 
 
-def evaluate(weights, device, episodes, seed, render=False, single_life=None):
+def evaluate(weights, device, episodes, seed, render=False, single_life=False):
     """저장된 가중치 또는 무작위 정책으로 평가하고 에피소드별 점수를 반환한다."""
-    # 화면 관찰은 첫 생명까지만, 화면 없는 성능 평가는 전체 게임이 기본이다.
-    if single_life is None:
-        single_life = render
     mode = "single_life" if single_life else "full_game"
     scores = []
     with environment(render) as env:
@@ -68,10 +65,8 @@ def list_checkpoints(checkpoint_dir):
     return sorted(paths)
 
 
-def evaluate_checkpoints(checkpoint_dir, device, episodes, seed, render=False, single_life=None):
+def evaluate_checkpoints(checkpoint_dir, device, episodes, seed, render=False, single_life=False):
     """스텝별 가중치를 동일한 조건으로 평가하고 CSV와 TensorBoard에 기록한다."""
-    if single_life is None:
-        single_life = render
     mode = "single_life" if single_life else "full_game"
     checkpoint_dir = Path(checkpoint_dir)
     checkpoints = list_checkpoints(checkpoint_dir)
@@ -121,8 +116,8 @@ if __name__ == "__main__":
     life_mode.add_argument("--single-life", dest="single_life", action="store_true",
                            help="첫 번째 생명을 잃으면 해당 에피소드 종료")
     life_mode.add_argument("--full-game", dest="single_life", action="store_false",
-                           help="모든 생명을 잃거나 게임이 종료될 때까지 평가")
-    parser.set_defaults(single_life=None)
+                           help="모든 생명을 잃거나 게임이 종료될 때까지 평가 (기본값)")
+    parser.set_defaults(single_life=False)
     parser.add_argument("--episodes", type=int, default=5)
     parser.add_argument("--seed", type=int, default=1000)
     parser.add_argument("--device", choices=["auto", "cpu", "mps", "cuda"], default="auto")
