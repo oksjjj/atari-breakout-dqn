@@ -40,7 +40,8 @@ def train(args):
     np.random.seed(args.seed)
     torch.manual_seed(args.seed)
     run = Path("runs") / datetime.now().strftime("%Y%m%d-%H%M%S-%f")
-    print(f"device={device} run={run}", flush=True)
+    mode = "single_life" if args.single_life else "full_game"
+    print(f"device={device} run={run} mode={mode}", flush=True)
     env = environment()
     env.action_space.seed(args.seed)
     model = network(env.action_space.n)
@@ -67,12 +68,17 @@ def train(args):
             else:
                 action = greedy(model, state, device)
             nxt, reward, done, timeout, new_info = env.step(action)
-            replay.add(state, action, reward, nxt, done, timeout)
-            launch = new_info["lives"] < info["lives"]
+            life_lost = new_info["lives"] < info["lives"]
+            # 생명 1개 학습: 첫 생명 손실을 terminal로 저장하여 이후 보상을 TD 목표에 더하지 않는다.
+            # 전체 게임 학습: 환경에서 실제로 게임 종료를 알렸을 때만 terminal로 저장한다.
+            terminal = done or (args.single_life and life_lost)
+            replay.add(state, action, reward, nxt, terminal, timeout)
+            launch = life_lost
             state, info = nxt, new_info
             score += reward
             length += 1
-            if done or timeout:
+            if terminal or timeout:
+                # 에피소드가 끝나면 남은 생명이나 벽돌 상태를 이어가지 않고 새 게임을 시작한다.
                 scores.append(score)
                 writer.add_scalar("episode/score", score, step)
                 writer.add_scalar("episode/mean100", np.mean(scores), step)
@@ -107,6 +113,12 @@ if __name__ == "__main__":
     parser.add_argument("--warmup", type=int, default=50_000)
     parser.add_argument("--seed", type=int, default=42)
     parser.add_argument("--weights")
+    life_mode = parser.add_mutually_exclusive_group()
+    life_mode.add_argument("--single-life", dest="single_life", action="store_true",
+                           help="첫 번째 생명 손실 시 새 게임 시작 (기본값)")
+    life_mode.add_argument("--full-game", dest="single_life", action="store_false",
+                           help="전체 게임이 끝날 때까지 학습")
+    parser.set_defaults(single_life=True)
     parser.add_argument("--save-interval", type=int, default=DEFAULT_SAVE_INTERVAL,
                         help="스텝별 가중치 저장 주기 (기본값: %(default)s)")
     args = parser.parse_args()

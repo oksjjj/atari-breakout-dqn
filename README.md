@@ -66,7 +66,22 @@ python train.py --device mps --steps 200 --warmup 64 --capacity 100 --save-inter
 python train.py --device mps
 ```
 
-기본 설정으로 1천만 스텝 동안 학습합니다. 짧은 동작 점검과는 별개의 실행이며, 새로운 모델을 학습합니다.
+기본 설정으로 1천만 스텝 동안 **생명 1개 기준**으로 학습합니다. 짧은 동작 점검과는 별개의 실행이며, 새로운 모델을 학습합니다.
+
+- 첫 번째 생명을 잃으면 남은 생명과 관계없이 해당 에피소드를 종료하고 새 게임을 시작합니다. 따라서 다음 에피소드에는 이전 게임의 벽돌 상태가 이어지지 않습니다.
+- 생명 손실은 Replay Buffer에서 terminal 전이로 기록합니다. 해당 전이의 TD 목표에는 다음 상태의 Q값을 더하지 않습니다.
+- 에피소드 점수는 첫 생명 손실까지 얻은 점수입니다. 실제 게임 화면의 생명 수(5개)는 변경하지 않습니다.
+- 게임 자체의 종료나 시간 제한도 에피소드를 종료합니다. 시간 제한만 발생한 경우에는 미래 보상을 유지합니다.
+
+기존 생명 5개 기준으로 학습하려면 다음과 같이 실행합니다.
+
+```bash
+python train.py --device mps --full-game
+```
+
+`--single-life`는 기본 학습 모드를 명시할 때 사용할 수 있습니다. 학습 시작 로그의 `mode=single_life` 또는 `mode=full_game`과 TensorBoard의 config에서 학습 기준을 확인할 수 있습니다.
+
+공통 학습 로직은 다음과 같습니다.
 
 - ε-greedy 정책으로 행동을 선택하고, 전이를 Replay Buffer에 저장합니다.
 - warmup 스텝에 도달하면 4스텝마다 Replay Buffer에서 데이터를 추출하여 DQN의 가중치를 업데이트합니다.
@@ -107,7 +122,7 @@ CUDA 서버에서는 `--device cuda`, CPU에서는 `--device cpu`를 사용하�
 tensorboard --logdir runs
 ```
 
-게임별 원점수, 최근 최대 100게임 평균, 게임 길이, 손실, 선택 행동의 평균 Q값, 탐색률, 초당 스텝 수를 기록합니다. 게임 지표는 첫 게임이 끝난 뒤 표시됩니다. 학습 중 게임 점수에는 ε-greedy 탐색의 영향도 포함되므로, 학습된 모델의 성능은 평가 단계에서 별도로 확인합니다.
+에피소드별 원점수, 최근 최대 100에피소드 평균, 에피소드 길이, 손실, 선택 행동의 평균 Q값, 탐색률, 초당 스텝 수를 기록합니다. 에피소드 지표는 첫 에피소드가 끝난 뒤 표시됩니다. 생명 1개 학습과 전체 게임 학습의 에피소드 점수는 직접 비교하지 않습니다. 학습 중 게임 점수에는 ε-greedy 탐색의 영향도 포함되므로, 학습된 모델의 성능은 평가 단계에서 별도로 확인합니다.
 
 ## 3. 학습된 모델 평가 (Evaluate)
 
@@ -141,6 +156,12 @@ python evaluate.py --device mps --weights runs/RUN_ID/latest.pt --episodes 1 --r
 python evaluate.py --device mps --weights runs/RUN_ID/latest.pt --episodes 1 --render --single-life
 ```
 
+기본 학습 모드인 생명 1개 학습의 성능을 측정할 때에는 화면 출력 없이도 `--single-life`를 지정합니다.
+
+```bash
+python evaluate.py --device mps --weights runs/RUN_ID/latest.pt --episodes 10 --single-life
+```
+
 기존 DQN 연구 결과나 이전의 전체 게임 평가 점수와 비교하려면 화면 출력 없이 전체 게임 평가를 수행합니다.
 
 ```bash
@@ -151,10 +172,10 @@ python evaluate.py --device mps --weights runs/RUN_ID/latest.pt --episodes 10
 
 **학습이 완전히 종료될 때까지 기다릴 필요는 없습니다.** 첫 `latest.pt`가 저장된 이후에는 학습 중에도 다른 터미널에서 평가를 실행할 수 있습니다. 평가를 시작할 때 불러온 가중치로 해당 평가를 수행합니다.
 
-학습 전 무작위 정책과 점수를 비교하고 싶다면 아래 명령으로 동일한 기본 평가 seed와 에피소드 수를 사용합니다.
+학습 전 무작위 정책과 생명 1개 기준의 점수를 비교하려면 아래 명령으로 동일한 기본 평가 seed와 에피소드 수를 사용합니다. 전체 게임 점수를 비교하려면 양쪽 평가에서 `--single-life`를 생략합니다.
 
 ```bash
-python evaluate.py --device mps --episodes 10
+python evaluate.py --device mps --episodes 10 --single-life
 ```
 
 ### 3.2. 학습 스텝별 가중치 일괄 평가
@@ -162,16 +183,16 @@ python evaluate.py --device mps --episodes 10
 중간에 저장한 가중치를 모두 평가하면 학습량에 따른 게임 실력의 변화를 확인할 수 있습니다. 특정 시점의 플레이만 관찰하려면 3.1의 `--weights`에 해당 스텝 파일을 지정합니다.
 
 ```bash
-python evaluate.py --device mps --weights runs/RUN_ID/checkpoints/step_00100000.pt --episodes 1 --render
+python evaluate.py --device mps --weights runs/RUN_ID/checkpoints/step_00100000.pt --episodes 1 --render --single-life
 ```
 
 다음 명령은 모든 스텝별 가중치를 스텝 순서로 불러와 각각 10개의 에피소드를 평가합니다. 모든 모델에 동일한 평가 seed를 적용하고 가중치는 변경하지 않습니다. 일괄 평가를 시작할 때 저장되어 있는 가중치만 평가하며, 이후 학습 중 새로 저장된 가중치를 포함하려면 다시 실행합니다.
 
 ```bash
-python evaluate.py --device mps --checkpoints runs/RUN_ID/checkpoints --episodes 10 --seed 1000
+python evaluate.py --device mps --checkpoints runs/RUN_ID/checkpoints --episodes 10 --seed 1000 --single-life
 ```
 
-일괄 평가에는 화면 출력이 필요하지 않아 `--render`를 생략합니다. 따라서 기본값은 기존과 동일한 전체 게임 평가입니다. 가중치 100개를 평가하면 총 1,000개의 에피소드가 실행되므로 시간이 걸릴 수 있습니다. 짧은 동작 점검의 가중치나 `--episodes 1`로 먼저 확인할 수 있습니다.
+일괄 평가에는 화면 출력이 필요하지 않아 `--render`를 생략합니다. 위 명령은 생명 1개 기준의 학습 성능을 비교합니다. 기존 전체 게임 학습 결과를 비교하려면 `--single-life`를 생략하세요(평가의 기본값은 전체 게임). 가중치 100개를 평가하면 총 1,000개의 에피소드가 실행되므로 시간이 걸릴 수 있습니다. 짧은 동작 점검의 가중치나 `--episodes 1`로 먼저 확인할 수 있습니다.
 
 평가 결과는 실행마다 별도 디렉터리에 저장되며, 평가 종료 조건별로 경로를 구분합니다.
 
@@ -181,10 +202,10 @@ python evaluate.py --device mps --checkpoints runs/RUN_ID/checkpoints --episodes
 - 같은 디렉터리의 TensorBoard 로그: `eval/mean_score`, `eval/std_score`, `eval/min_score`, `eval/max_score`를 학습 스텝별로 기록합니다.
 
 ```bash
-tensorboard --logdir runs/RUN_ID/evaluation/full_game
+tensorboard --logdir runs/RUN_ID/evaluation/single_life
 ```
 
-생명 1개 평가 기록을 보려면 TensorBoard 경로의 `full_game`을 `single_life`로 변경하세요. 이전 버전의 전체 게임 평가 결과는 기존 `evaluation/EVAL_ID/`에 그대로 남습니다.
+전체 게임 평가 기록을 보려면 TensorBoard 경로의 `single_life`를 `full_game`으로 변경하세요. 이전 버전의 전체 게임 평가 결과는 기존 `evaluation/EVAL_ID/`에 그대로 남습니다.
 
 TensorBoard에서 `eval/mean_score`를 선택하면 가중치를 저장한 각 학습 스텝에서 평가한 평균 게임 점수의 변화를 그래프로 확인할 수 있습니다. 단, 평균 점수가 높다고 해서 항상 이후 스텝에서도 성능이 향상되는 것은 아닙니다.
 
@@ -196,7 +217,7 @@ TensorBoard에서 `eval/mean_score`를 선택하면 가중치를 저장한 각 �
 python train.py --device mps --weights runs/RUN_ID/latest.pt
 ```
 
-옵티마이저, Replay Buffer, 탐색률과 스텝은 초기화됩니다. 이전 실행의 학습 상태 전체를 이어서 복원하는 것은 아닙니다. 새 실행의 스텝별 가중치 파일명도 새 실행에서 진행한 스텝을 기준으로 저장합니다.
+옵티마이저, Replay Buffer, 탐색률과 스텝은 초기화됩니다. 이전 실행의 학습 상태 전체를 이어서 복원하는 것은 아닙니다. 생명 5개 기준으로 학습한 가중치도 새 생명 1개 학습의 초기값으로 사용할 수 있지만, 별도의 학습 실행으로 저장됩니다. 새 실행의 스텝별 가중치 파일명도 새 실행에서 진행한 스텝을 기준으로 저장합니다.
 
 가중치는 CPU 형식으로 저장하므로 CUDA 서버에서 학습한 `latest.pt` 파일을 맥북으로 복사하여 MPS에서 평가하거나 새로 학습할 수 있습니다.
 
@@ -204,9 +225,9 @@ python train.py --device mps --weights runs/RUN_ID/latest.pt
 
 1. dqn.py의 environment에서 4프레임마다 한 번 행동을 선택합니다. 최근 흑백 화면 4장을 쌓아 공의 움직임을 표현합니다. 반복 행동 확률은 0으로 설정합니다.
 2. network는 4 × 84 × 84 입력을 합성곱 3개와 완전연결층 2개에 통과시켜 행동별 Q값을 출력합니다.
-3. train.py에서 시작 시점과 생명을 잃은 직후에는 FIRE를 실행합니다. 나머지 시점에는 ε-greedy를 사용합니다. 처음 5만 스텝은 무작위로 탐색하고 이후 100만 스텝 동안 ε을 1에서 0.1까지 줄입니다.
+3. train.py에서 시작 시점에는 FIRE를 실행합니다. 기본 생명 1개 학습에서는 생명 손실이 terminal 전이가 되며 새 게임을 시작합니다. 전체 게임 학습에서는 생명을 잃은 직후 다음 공을 FIRE로 발사합니다. 나머지 시점에는 ε-greedy를 사용합니다. 처음 5만 스텝은 무작위로 탐색하고 이후 100만 스텝 동안 ε을 1에서 0.1까지 줄입니다.
 4. Replay는 현재와 다음 프레임을 uint8로 저장합니다. 기본 10만 전이의 화면 데이터는 약 1.41 GB입니다. 메모리가 부족하면 --capacity 50000으로 줄일 수 있습니다.
-5. update는 보상의 부호만 사용하고 할인율 0.99로 TD 목표를 계산합니다. 4스텝마다 32개 전이를 뽑아 Huber 손실로 학습하며 Adam 학습률은 0.0001입니다. 1만 스텝마다 타깃 신경망을 동기화합니다. 기본 학습 길이는 행동 선택 기준 1천만 스텝입니다.
+5. update는 보상의 부호만 사용하고 할인율 0.99로 TD 목표를 계산합니다. terminal 전이에서는 미래 Q값을 제외합니다. 4스텝마다 32개 전이를 뽑아 Huber 손실로 학습하며 Adam 학습률은 0.0001입니다. 1만 스텝마다 타깃 신경망을 동기화합니다. 기본 학습 길이는 행동 선택 기준 1천만 스텝입니다.
 
 6. train.py의 save_weights에서 학습 스텝별 가중치 파일을 보존하고 latest.pt를 갱신합니다.
 7. evaluate.py의 evaluate는 개별 모델을 평가하고, evaluate_checkpoints는 저장된 가중치를 스텝 순서로 평가하여 성능을 비교합니다.

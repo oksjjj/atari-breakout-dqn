@@ -85,7 +85,7 @@ class Replay:
 def update(model, target, optimizer, batch):
     states, following, actions, rewards, terminal = batch
     q = model(states).gather(1, actions[:, None]).squeeze(1)
-    # 실제 게임 종료 때만 미래 보상을 제외한다. 시간 제한에서는 유지한다.
+    # terminal 전이(생명 1개 학습의 첫 생명 손실 포함)는 미래 보상을 제외한다. 시간 제한만 발생한 경우는 유지한다.
     with torch.no_grad():
         y = rewards + 0.99 * (1 - terminal) * target(following).amax(1)
     loss = nn.functional.smooth_l1_loss(q, y)
