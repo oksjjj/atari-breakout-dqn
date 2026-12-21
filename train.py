@@ -10,10 +10,14 @@ import numpy as np
 import torch
 from torch.utils.tensorboard import SummaryWriter
 
-from dqn import Replay, device_for, environment, greedy, network, update
-
-
-DEFAULT_SAVE_INTERVAL = 100_000
+from config import (
+    ADAM_LR, BATCH_SIZE, EVAL_INTERVAL, EVAL_SEED, EVAL_STEPS, PROGRESS_INTERVAL,
+    REPLAY_CAPACITY, SAVE_INTERVAL, TARGET_INTERVAL, TRAIN_SEED, TRAIN_STEPS,
+    UPDATE_INTERVAL, VALIDATION_SIZE, WARMUP, TD_CLIP,
+)
+from dqn import (Replay, device_for, environment, epsilon_at,
+                 network, select_action, td_values, update)
+from evaluate import play
 
 
 def save_weights(model, run, step):
@@ -35,83 +39,129 @@ def save_weights(model, run, step):
     return checkpoint
 
 
+def save_best(model, run):
+    path = run / "best.pt"
+    tmp = path.with_suffix(".tmp")
+    torch.save({k: v.cpu() for k, v in model.state_dict().items()}, tmp)
+    tmp.replace(path)
+
+
 def train(args):
     device = device_for(args.device)
-    np.random.seed(args.seed)
+    rng = np.random.default_rng(args.seed)
     torch.manual_seed(args.seed)
     run = Path("runs") / datetime.now().strftime("%Y%m%d-%H%M%S-%f")
-    print(f"device={device} run={run}", flush=True)
-    env = environment()
-    env.action_space.seed(args.seed)
-    model = network(env.action_space.n)
-    if args.weights:
-        model.load_state_dict(torch.load(args.weights, map_location="cpu", weights_only=True))
-    model.to(device)
-    target = deepcopy(model).eval()
-    optimizer = torch.optim.Adam(model.parameters(), lr=1e-4)
-    replay = Replay(args.capacity)
-    scores = deque(maxlen=100)
-    state, info = env.reset(seed=args.seed)
-    fire = env.unwrapped.get_action_meanings().index("FIRE")
-    launch = True
-    score = length = 0
-    start = monotonic()
-    with SummaryWriter(str(run)) as writer:
-        writer.add_text("config", str(vars(args)))
+    print(f"device={device} run={run} optimizer=Adam", flush=True)
+    with environment(training=True) as env, SummaryWriter(str(run)) as writer:
+        model = network(env.action_space.n)
+        if args.weights:
+            model.load_state_dict(torch.load(args.weights, map_location="cpu", weights_only=True))
+        model.to(device)
+        target = deepcopy(model).eval()
+        optimizer = torch.optim.Adam(model.parameters(), lr=args.lr)
+        replay = Replay(args.capacity, rng)
+        writer.add_text("config", str({**vars(args), "optimizer": "Adam"}))
+        scores = deque(maxlen=100)
+        state, info = env.reset(seed=args.seed, random_start=False)
+        boundary = game_over = False
+        score = length = 0
+        validation_batch = None
+        best_score = -float("inf")
+        start = monotonic()
         for step in range(1, args.steps + 1):
-            epsilon = max(0.1, 1 - 0.9 * max(0, step - args.warmup) / 1_000_000)
-            if launch:
-                action = fire
-            elif np.random.random() < epsilon:
-                action = env.action_space.sample()
-            else:
-                action = greedy(model, state, device)
-            nxt, reward, done, timeout, new_info = env.step(action)
-            replay.add(state, action, reward, nxt, done, timeout)
-            launch = new_info["lives"] < info["lives"]
-            state, info = nxt, new_info
-            score += reward
-            length += 1
-            if done or timeout:
-                scores.append(score)
-                writer.add_scalar("episode/score", score, step)
-                writer.add_scalar("episode/mean100", np.mean(scores), step)
-                writer.add_scalar("episode/length", length, step)
-                score = length = 0
-                state, info = env.reset()
-                launch = True
+            # 원본의 numSteps는 생명 종료 상태도 하나의 관측 스텝으로 계산한다.
+            previous_steps = step - 1
+            epsilon = epsilon_at(previous_steps, args.warmup)
+            if not boundary:
+                action = select_action(model, state, device, epsilon, rng, env.action_space.n)
 
-            if step >= args.warmup and step % 4 == 0:
-                loss, q = update(model, target, optimizer, replay.sample(32, device))
-                if step % 100 == 0 or step == args.steps:
+            if previous_steps == args.warmup + 1:
+                validation_batch = replay.sample(VALIDATION_SIZE, device)
+            if previous_steps > args.warmup and previous_steps % UPDATE_INTERVAL == 0:
+                loss, q = update(model, target, optimizer, replay.sample(BATCH_SIZE, device))
+                if previous_steps % 100 == 0:
                     writer.add_scalar("train/loss", loss.item(), step)
                     writer.add_scalar("train/q", q.item(), step)
-            if step % 10_000 == 0:
+            if step % TARGET_INTERVAL == 1:
                 target.load_state_dict(model.state_dict())
-            if step % 1000 == 0 or step == args.steps:
-                speed = step / (monotonic() - start)
+
+            if boundary:
+                # 중간 생명 손실은 학습 이력만 끊고 게임 자체를 다시 시작하지 않는다.
+                state, info = env.reset() if game_over else env.resume()
+                boundary = game_over = False
+            else:
+                nxt, reward, done, timeout, new_info = env.step(action)
+                life_lost = new_info["lives"] < info["lives"]
+                game_over = done or timeout
+                boundary = game_over or life_lost
+                replay.add(state, action, reward, nxt, boundary)
+                state, info = nxt, new_info
+                score += reward
+                length += 1
+                if game_over:
+                    scores.append(score)
+                    writer.add_scalar("episode/score", score, step)
+                    writer.add_scalar("episode/mean100", np.mean(scores), step)
+                    writer.add_scalar("episode/length", length, step)
+                    score = length = 0
+
+            # 주기적 평가에서는 Replay Buffer와 optimizer를 수정하지 않는다.
+            # 독립 환경으로 학습 중인 게임을 보존하고 동일한 검증 seed를 사용한다.
+            if args.eval_interval and step > args.warmup and step % args.eval_interval == 0:
+                evaluation_start = monotonic()
+                model.eval()
+                results = play(model, device, EVAL_SEED, step_budget=args.eval_steps,
+                               max_frames=None)
+                model.train()
+                start += monotonic() - evaluation_start
+                writer.add_scalar("validation/episodes", len(results), step)
+                if results:
+                    mean_score = float(np.mean(results))
+                    writer.add_scalar("validation/mean_score", mean_score, step)
+                    print(f"step={step} validation_score={mean_score:.2f} episodes={len(results)}",
+                          flush=True)
+                    if mean_score > best_score:
+                        best_score = mean_score
+                        save_best(model, run)
+                if validation_batch is not None:
+                    with torch.no_grad():
+                        q, y, max_q = td_values(model, target, validation_batch)
+                        writer.add_scalar("validation/mean_q", max_q.mean().item(), step)
+                        writer.add_scalar("validation/td_error", (y - q).abs().clamp_max(TD_CLIP).mean().item(), step)
+            if step % PROGRESS_INTERVAL == 0 or step == args.steps:
+                speed = step / max(monotonic() - start, 1e-9)
                 writer.add_scalar("train/steps_per_second", speed, step)
                 writer.add_scalar("train/epsilon", epsilon, step)
                 print(f"step={step} eps={epsilon:.3f} steps/s={speed:.1f}", flush=True)
             if step % args.save_interval == 0 or step == args.steps:
                 checkpoint = save_weights(model, run, step)
                 print(f"step={step} checkpoint={checkpoint}", flush=True)
-    env.close()
+
+
+def parse_args():
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--device", choices=["auto", "cpu", "mps", "cuda"], default="auto")
+    parser.add_argument("--steps", type=int, default=TRAIN_STEPS)
+    parser.add_argument("--capacity", type=int, default=REPLAY_CAPACITY)
+    parser.add_argument("--warmup", type=int, default=WARMUP)
+    parser.add_argument("--seed", type=int, default=TRAIN_SEED)
+    parser.add_argument("--weights")
+    parser.add_argument("--lr", type=float, default=ADAM_LR, help="Adam 학습률")
+    parser.add_argument("--save-interval", type=int, default=SAVE_INTERVAL,
+                        help="스텝별 가중치 저장 주기")
+    parser.add_argument("--eval-interval", type=int, default=EVAL_INTERVAL,
+                        help="학습 중 검증 주기 (0: 검증 생략)")
+    parser.add_argument("--eval-steps", type=int, default=EVAL_STEPS,
+                        help="학습 중 검증 1회당 행동 스텝 수")
+    args = parser.parse_args()
+    if args.steps < 1 or args.capacity < BATCH_SIZE + 4 or args.warmup < BATCH_SIZE:
+        parser.error("steps >= 1, capacity >= 36, warmup >= 32")
+    if args.save_interval < 1 or args.eval_interval < 0 or args.eval_steps < 1:
+        parser.error("save-interval >= 1, eval-interval >= 0, eval-steps >= 1")
+    if not np.isfinite(args.lr) or args.lr <= 0:
+        parser.error("--lr은 양의 유한한 값이어야 합니다")
+    return args
 
 
 if __name__ == "__main__":
-    parser = argparse.ArgumentParser()
-    parser.add_argument("--device", choices=["auto", "cpu", "mps", "cuda"], default="auto")
-    parser.add_argument("--steps", type=int, default=10_000_000)
-    parser.add_argument("--capacity", type=int, default=100_000)
-    parser.add_argument("--warmup", type=int, default=50_000)
-    parser.add_argument("--seed", type=int, default=42)
-    parser.add_argument("--weights")
-    parser.add_argument("--save-interval", type=int, default=DEFAULT_SAVE_INTERVAL,
-                        help="스텝별 가중치 저장 주기 (기본값: %(default)s)")
-    args = parser.parse_args()
-    if args.steps < 1 or args.capacity < 35 or args.warmup < 32:
-        parser.error("steps >= 1, capacity >= 35, warmup >= 32")
-    if args.save_interval < 1:
-        parser.error("--save-interval은 1 이상이어야 합니다")
-    train(args)
+    train(parse_args())

@@ -9,48 +9,57 @@ import numpy as np
 import torch
 from torch.utils.tensorboard import SummaryWriter
 
-from dqn import device_for, environment, greedy, network
+from config import (ACTION_REPEAT, EVAL_EPISODES, EVAL_EPSILON, EVAL_MAX_FRAMES,
+                    EVAL_SEED, LIFE_LOSS_DELAY_SECONDS, RANDOM_ACTION_REPEAT)
+from dqn import device_for, environment, network, select_action
 
 
-LIFE_LOSS_DELAY_SECONDS = 0.5
-
-
-def evaluate(weights, device, episodes, seed, render=False):
-    """저장된 가중치 또는 무작위 정책으로 평가하고 에피소드별 점수를 반환한다."""
+def play(model, device, seed, episodes=None, step_budget=None,
+         max_frames=EVAL_MAX_FRAMES, render=False, weights=None):
+    """전체 게임 평가. 학습 중 검증은 스텝 예산, 최종 평가는 게임 수로 제한한다."""
+    if (episodes is None) == (step_budget is None):
+        raise ValueError("episodes 또는 step_budget 중 하나만 지정해야 합니다")
     scores = []
-    with environment(render) as env:
-        env.action_space.seed(seed)
-        model = None
-        if weights:
+    repeat = RANDOM_ACTION_REPEAT if model is None and weights is None else ACTION_REPEAT
+    rng = np.random.default_rng(seed)
+    total_steps = 0
+    with environment(render=render, action_repeat=repeat, max_frames=max_frames) as env:
+        if weights is not None:
             model = network(env.action_space.n)
             model.load_state_dict(torch.load(weights, map_location="cpu", weights_only=True))
             model.to(device).eval()
-        print(f"device={device} policy={'greedy' if model else 'random'}")
-        fire = env.unwrapped.get_action_meanings().index("FIRE")
-        for episode in range(episodes):
-            # 모든 가중치를 동일한 seed의 에피소드로 평가한다.
-            state, info = env.reset(seed=seed + episode)
-            launch = True
-            score = 0
+        while (episodes is None or len(scores) < episodes) and \
+                (step_budget is None or total_steps < step_budget):
+            state, info = env.reset(seed=seed + len(scores),
+                                    random_start=episodes is not None or total_steps > 0)
+            score = 0.0
+            steps = 0
             while True:
-                if launch:
-                    action = fire
-                elif model is None:
-                    action = env.action_space.sample()
-                else:
-                    action = greedy(model, state, device)
+                # FIRE를 포함한 모든 행동은 정책이 직접 선택한다.
+                action = select_action(model, state, device, EVAL_EPSILON, rng, env.action_space.n)
                 state, reward, done, timeout, new_info = env.step(action)
                 score += reward
-                launch = new_info["lives"] < info["lives"]
+                steps += 1
+                total_steps += 1
+                life_lost = new_info["lives"] < info["lives"]
                 info = new_info
-                if done or timeout:
+                if done or timeout or (max_frames is not None and steps * repeat >= max_frames):
+                    scores.append(score)
+                    if episodes is not None:
+                        print(f"episode={len(scores)} score={score:g}")
                     break
-                # 화면을 관찰할 때만 남은 생명으로 공을 다시 발사하기 전에 잠시 멈춘다.
-                # 환경의 스텝을 진행하지 않으므로 게임 상태와 평가 점수는 그대로 유지된다.
-                if render and launch:
+                if step_budget is not None and total_steps >= step_budget:
+                    # 원본의 주기적 평가처럼 예산 종료 시 미완료 게임은 제외한다.
+                    break
+                if render and life_lost:
                     sleep(LIFE_LOSS_DELAY_SECONDS)
-            print(f"episode={episode + 1} score={score}")
-            scores.append(score)
+    return scores
+
+
+def evaluate(weights, device, episodes, seed, render=False):
+    """원점수로 논문의 평가 조건(ε=0.05, 한 게임 최대 5분)을 측정한다."""
+    print(f"device={device} policy={'epsilon_greedy' if weights else 'random'}")
+    scores = play(None, device, seed, episodes=episodes, render=render, weights=weights)
     print(f"mean={np.mean(scores):.2f}")
     return scores
 
@@ -114,8 +123,8 @@ if __name__ == "__main__":
     mode.add_argument("--weights", type=Path, help="평가할 가중치 파일")
     mode.add_argument("--checkpoints", type=Path, help="일괄 평가할 스텝별 가중치 디렉터리")
     parser.add_argument("--render", action="store_true")
-    parser.add_argument("--episodes", type=int, default=5)
-    parser.add_argument("--seed", type=int, default=1000)
+    parser.add_argument("--episodes", type=int, default=EVAL_EPISODES)
+    parser.add_argument("--seed", type=int, default=EVAL_SEED)
     parser.add_argument("--device", choices=["auto", "cpu", "mps", "cuda"], default="auto")
     args = parser.parse_args()
     if args.episodes < 1:

@@ -1,6 +1,8 @@
 # Atari Breakout DQN
 
-Gymnasium과 ALE로 게임을 실행하고 PyTorch로 DQN을 직접 학습합니다. 게임 파일과 학습 결과는 저장소에 포함하지 않습니다.
+Mnih et al., [Human-level control through deep reinforcement learning (Nature, 2015)](https://doi.org/10.1038/nature14236)과 [공식 DQN 3.0 구현](https://github.com/google-deepmind/dqn)을 참고하여 PyTorch로 재구현한 Breakout DQN입니다. 사용자의 요청에 따라 optimizer는 Adam을 사용합니다. 게임 파일과 학습 결과는 저장소에 포함하지 않습니다.
+
+공식 소스 실행 설정을 기준으로 학습 구조와 실험 조건을 맞추되, 최신 ALE/Gymnasium, OpenCV, PyTorch, Adam을 사용하므로 원본 Lua/Torch7/Xitari와 수치적으로 동일한 결과를 보장하지는 않습니다.
 
 ## 1. 설치
 
@@ -36,151 +38,171 @@ python -m unittest -v
 python -c "import torch,platform; print(platform.machine(), torch.__version__, torch.version.cuda, torch.cuda.is_available(), torch.backends.mps.is_available())"
 ```
 
-## 2. 학습 (Train)
+## 2. 학습 및 평가 조건
 
-전체 실행 순서는 **학습 전 무작위 플레이 관찰 → 학습 환경 점검 → DQN 학습 → 학습된 모델 평가**입니다.
+설정값은 `config.py`에서 관리합니다. 논문의 실험 방법과 저자가 공개한 `run_cpu`, `run_gpu`, `NeuralQLearner.lua`, `TransitionTable.lua`의 동작을 기준으로 작성했습니다.
 
-`train.py`는 DQN의 가중치를 학습하고 저장하는 코드이고, `evaluate.py`는 저장된 가중치로 게임을 플레이하여 성능을 확인하는 코드입니다. 학습과 평가는 별도로 실행합니다.
+| 항목 | 기본 설정 |
+| --- | --- |
+| 입력 | 84 × 84 흑백 프레임 4장 |
+| 프레임 전처리 | 최근 RGB 프레임 2장 max pooling → 휘도 영상 → bilinear resize |
+| Action repeat | 4 raw frames |
+| Sticky actions | 0 |
+| 행동 공간 | ALE의 최소 행동 집합 (FIRE 포함) |
+| 시작 조건 | 첫 학습 시작은 NOOP 1회, 이후 학습상 종료/새 게임에서는 NOOP 1회 + 무작위 1~30회 |
+| 학습상 terminal | 생명 손실 또는 실제 게임 종료 |
+| 평가상 종료 | 전체 게임 종료 또는 평가 시간 제한 |
+| 학습 보상 | [-1, 1] clipping |
+| Discount factor | 0.99 |
+| TD error clipping | [-1, 1] (Huber loss, beta=1) |
+| Replay Buffer | 관측 프레임 1,000,000개 |
+| Replay 샘플 버퍼 / Mini-batch | 512 / 32 |
+| Warmup | 50,000스텝 |
+| Epsilon | 1 → 0.1 (warmup 이후 1,000,000스텝 동안 선형 감소) |
+| 학습 업데이트 | 4스텝마다 1회 |
+| Target network 갱신 | 10,000스텝마다 |
+| Optimizer | Adam (논문 원본은 centered RMSProp) |
+| Adam learning rate | 0.0001 (기존 프로젝트 설정) |
+| 학습 길이 | 50,000,000스텝 |
+| 학습 중 검증 | 250,000스텝마다 125,000행동 스텝 |
+| 체크포인트 저장 | 125,000스텝마다 |
+| 학습 seed | 1 |
+| 최종 평가 | ε=0.05, 30게임, 게임당 최대 18,000 raw frames (약 5분) |
 
-### 2.1. 학습 전 무작위 플레이 관찰 (선택)
+### 학습상 종료와 실제 게임 종료의 차이
 
-학습하기 전에 게임이 어떤 방식으로 진행되는지 확인합니다. 가중치를 지정하지 않으면 게임 시작 및 생명을 잃은 직후의 강제 FIRE를 제외하고 무작위로 행동을 선택합니다. 이 과정에서는 학습하지 않습니다.
+- 중간에 생명을 잃으면 해당 전이의 TD 목표에 미래 Q값을 더하지 않습니다.
+- 남은 생명으로 계속 플레이합니다. 점수와 벽돌을 초기화하지 않고, 다음 학습 상태에서는 이전 생명의 프레임 이력만 0으로 초기화합니다.
+- NOOP 시작을 제외하면 FIRE, NOOP, LEFT, RIGHT 등의 행동을 모두 정책이 직접 선택합니다. FIRE를 강제로 실행시키거나 좌우 이동에 비용을 부과하지 않습니다.
+- 학습 점수 로그는 생명이 모두 소진된 실제 게임 단위의 원점수입니다. 학습 보상은 Replay Buffer에서만 clipping합니다.
+- 평가할 때는 중간 생명 손실로 종료하지 않습니다.
+
+공식 실행 스크립트에서 학습 스텝은 관측 처리 횟수이며 terminal 관측도 포함합니다. 행동 하나는 최대 4개의 raw frame을 진행하므로 5천만 학습 스텝은 최대 약 2억 raw frames 규모입니다. 논문의 frame 표기와 구분하기 위해 이 저장소에서는 학습 스텝 단위를 사용합니다.
+
+### Replay Buffer와 메모리
+
+원본처럼 한 관측 프레임을 uint8로 한 번만 저장하고, 샘플링 시 연속된 4장씩 복원합니다. 다음 관측도 다음 슬롯에서 읽으므로 같은 프레임을 현재/다음 상태 배열에 두 번 저장하지 않습니다. terminal 관측은 도착 화면 복원에만 사용합니다.
+
+100만 프레임의 영상 배열은 약 7.06 GB (6.57 GiB)이며 행동, 보상, 샘플 버퍼, 모델 등은 추가 메모리를 사용합니다. Replay Buffer는 CPU 메모리에 두고 샘플만 학습 장치로 전송합니다. Apple Silicon에서는 CPU와 MPS가 통합 메모리를 공유하므로 다른 앱의 메모리도 고려해야 합니다.
+
+큰 버퍼는 보다 다양한 과거 경험을 재사용할 수 있지만 무조건 더 우수한 것은 아닙니다. 논문 비교를 위해 기본값은 100만 개로 유지하고, 메모리나 실험 목적에 따라 `--capacity 500000` 등으로 조절합니다.
+
+## 3. 학습 (Train)
+
+### 3.1. 학습 전 무작위 플레이 관찰 (선택)
 
 ```bash
 python evaluate.py --device mps --episodes 1 --render
 ```
 
-생명 5개를 모두 사용하는 전체 게임을 플레이합니다. 화면 출력 시 중간에 생명을 잃으면 0.5초 동안 멈춘 뒤 다음 공을 발사합니다. 화면이 없는 서버에서는 `--render`를 생략하세요.
+가중치를 지정하지 않으면 논문의 무작위 기준 정책처럼 raw frame 6개마다 무작위 행동을 선택합니다. 화면 없는 서버에서는 `--render`를 생략합니다.
 
-### 2.2. 짧은 학습으로 동작 점검 (선택)
-
-200스텝만 실행하고 64스텝부터 가중치 업데이트를 시작하여 학습 코드가 정상적으로 작동하는지 확인합니다. 점수 향상을 판단하기에는 너무 짧은 실행입니다. 100스텝과 200스텝의 가중치도 저장하여 일괄 평가 기능을 점검할 수 있습니다.
+### 3.2. 짧은 동작 점검 (선택)
 
 ```bash
-python train.py --device mps --steps 200 --warmup 64 --capacity 100 --save-interval 100
+python train.py --device mps --steps 200 --warmup 64 --capacity 100 --eval-interval 0 --save-interval 100
 ```
 
-### 2.3. 본 학습
+이 명령은 학습 코드와 저장 기능만 빠르게 검증합니다. 본 학습의 설정과는 다른 작은 실험이며 논문 성능을 판단할 수 없습니다.
+
+### 3.3. 본 학습
 
 ```bash
 python train.py --device mps
 ```
 
-기본 설정으로 1천만 스텝 동안 학습합니다. 짧은 동작 점검과는 별개의 실행이며, 새로운 모델을 학습합니다.
+별도의 옵션 없이 실행하면 5천만 스텝, Adam, Replay Buffer 100만 개로 학습합니다. CUDA 서버의 경우 `--device cuda`를 사용합니다.
 
-- 생명 5개를 모두 사용하는 전체 게임을 하나의 에피소드로 학습합니다. 중간에 생명을 잃으면 기존 점수와 벽돌 상태를 유지한 채 다음 공을 발사합니다.
-- ε-greedy 정책으로 행동을 선택하고, 전이를 Replay Buffer에 저장합니다. 보상은 기존 DQN 방식대로 부호(`-1`, `0`, `1`)만 사용합니다.
-- warmup 스텝에 도달하면 4스텝마다 Replay Buffer에서 데이터를 추출하여 DQN의 가중치를 업데이트합니다.
-- 실행을 시작할 때 출력되는 `run=runs/...` 경로에 학습 로그와 가중치를 저장합니다.
-- 기본 100,000스텝마다 해당 시점의 가중치를 `checkpoints/`에 별도 파일로 보존하고 `latest.pt`도 갱신합니다. 마지막 스텝에 도달하면 저장 주기와 관계없이 저장합니다.
-
-
-저장 구조의 예시는 다음과 같습니다.
+학습 중에는 기본 25만 스텝마다 별도 환경에서 12만 5천 행동 스텝 동안 검증합니다. 검증은 ε=0.05이며 게임이 끝난 에피소드만 평균 점수에 포함합니다. 검증은 학습 전이를 추가하거나 가중치를 수정하지 않습니다. 검증을 원하지 않으면 `--eval-interval 0`을 지정할 수 있지만 논문의 실행 설정과 달라집니다.
 
 ```text
 runs/RUN_ID/
 ├── checkpoints/
-│   ├── step_00100000.pt
-│   ├── step_00200000.pt
-│   ├── ...
-│   └── step_10000000.pt
+│   ├── step_00125000.pt
+│   ├── step_00250000.pt
+│   └── ...
 ├── latest.pt
+├── best.pt
 └── TensorBoard 로그 파일
 ```
 
-`latest.pt`는 가장 최근에 저장된 가중치이고, `checkpoints/`에는 이전 학습 단계의 가중치도 남습니다. 여기서 스텝은 에피소드 수가 아니라 환경에서 행동을 선택한 횟수입니다. `--save-interval`로 저장 주기를 변경할 수 있습니다.
+- `latest.pt`: 마지막으로 저장한 가중치.
+- `checkpoints/`: 스텝별 가중치. 마지막 스텝도 항상 저장합니다.
+- `best.pt`: 주기적 검증의 완료 게임 평균 점수가 가장 높은 시점의 가중치. 완료된 검증 게임이 있어야 생성됩니다.
 
-```bash
-python train.py --device mps --save-interval 50000
-```
+기본값으로 학습하면 체크포인트 400개가 저장됩니다. 가중치 파일당 약 6.5 MiB이므로 약 2.6 GiB의 저장 공간이 필요합니다. `--save-interval`로 저장 주기를 조절할 수 있습니다.
 
-기본 1천만 스텝과 저장 주기 10만 스텝으로 학습하면 스텝별 가중치 100개와 최신 가중치 1개가 저장됩니다. 가중치 파일 한 개는 약 6.5 MiB이므로, 기본 설정의 가중치 저장 공간은 약 650~660 MiB입니다. 저장 주기를 짧게 설정할수록 필요한 저장 공간이 증가합니다.
-
-학습이 끝났다고 해서 평가가 자동으로 실행되지는 않습니다. 저장된 `latest.pt`를 이용해 3절의 평가 명령을 별도로 실행합니다.
-
-CUDA 서버에서는 `--device cuda`, CPU에서는 `--device cpu`를 사용하세요. 장치 옵션을 생략하거나 `--device auto`를 사용하면 자동으로 선택합니다. 장치를 직접 지정했는데 사용할 수 없는 경우 오류가 발생합니다.
-
-### 2.4. 학습 과정 모니터링
-
-다른 터미널에서 같은 가상환경을 활성화하고 아래 명령을 실행한 뒤 [TensorBoard](http://localhost:6006)를 엽니다.
-
-```bash
-tensorboard --logdir runs
-```
-
-게임별 원점수, 최근 최대 100게임 평균, 게임 길이, 손실, 선택 행동의 평균 Q값, 탐색률, 초당 스텝 수를 기록합니다. 게임 지표는 첫 게임이 끝난 뒤 표시됩니다. 학습 중 게임 점수에는 ε-greedy 탐색의 영향도 포함되므로, 학습된 모델의 성능은 평가 단계에서 별도로 확인합니다.
-
-## 3. 학습된 모델 평가 (Evaluate)
-
-### 3.1. 저장된 가중치로 평가
-
-평가할 학습 실행의 시작 로그에서 `run=runs/...` 경로를 확인하고, 아래 명령의 `runs/RUN_ID` 부분을 해당 경로로 바꾸세요. 본 학습 모델을 평가하려면 동작 점검이 아닌 본 학습의 경로를 사용합니다.
-
-```bash
-python evaluate.py --device mps --weights runs/RUN_ID/latest.pt --episodes 1 --render
-```
-
-- `latest.pt`에 저장된 DQN의 가중치를 불러옵니다.
-- 게임 시작 및 생명을 잃은 직후에는 FIRE를 실행하고, 그 외에는 Q값이 가장 높은 행동을 선택합니다.
-- 지정한 에피소드 수만큼 게임 점수와 전체 평균 점수를 출력합니다.
-- `--render` 옵션으로 실제 게임 화면을 관찰합니다. 중간에 생명을 잃으면 다음 FIRE 전에 0.5초간 정지합니다. 발판 위치는 에뮬레이터 상태를 그대로 사용하고, 별도의 이동 명령이나 게임 초기화를 하지 않습니다. 따라서 학습 또는 화면 없는 평가에는 딜레이가 없습니다.
-- 평가 점수는 전체 게임에서 얻은 원점수입니다.
-- 평가 과정에서는 가중치를 업데이트하지 않습니다.
-
-**학습이 완전히 종료될 때까지 기다릴 필요는 없습니다.** 첫 `latest.pt`가 저장된 이후에는 학습 중에도 다른 터미널에서 평가를 실행할 수 있습니다. 평가를 시작할 때 불러온 가중치로 해당 평가를 수행합니다.
-
-학습 전 무작위 정책과 점수를 비교하고 싶다면 아래 명령으로 동일한 기본 평가 seed와 에피소드 수를 사용합니다.
-
-```bash
-python evaluate.py --device mps --episodes 10 --render
-```
-
-### 3.2. 학습 스텝별 가중치 일괄 평가
-
-중간에 저장한 가중치를 모두 평가하면 학습량에 따른 게임 실력의 변화를 확인할 수 있습니다. 특정 시점의 플레이만 관찰하려면 3.1의 `--weights`에 해당 스텝 파일을 지정합니다.
-
-```bash
-python evaluate.py --device mps --weights runs/RUN_ID/checkpoints/step_00100000.pt --episodes 1 --render
-```
-
-다음 명령은 모든 스텝별 가중치를 스텝 순서로 불러와 각각 10개의 에피소드를 평가합니다. 모든 모델에 동일한 평가 seed를 적용하고 가중치는 변경하지 않습니다. 일괄 평가를 시작할 때 저장되어 있는 가중치만 평가하며, 이후 학습 중 새로 저장된 가중치를 포함하려면 다시 실행합니다.
-
-```bash
-python evaluate.py --device mps --checkpoints runs/RUN_ID/checkpoints --episodes 10 --seed 1000
-```
-
-일괄 평가에는 화면 출력이 필요하지 않아 `--render`를 생략합니다. 가중치 100개를 평가하면 총 1,000개의 에피소드가 실행되므로 시간이 걸릴 수 있습니다. 짧은 동작 점검의 가중치나 `--episodes 1`로 먼저 확인할 수 있습니다.
-
-평가 결과는 실행마다 별도 디렉터리에 저장됩니다. 이전 버전에서 다른 생명 조건으로 측정한 점수와 섞어 비교하지 않도록 이번 실행에서 출력된 평가 경로를 확인하세요.
-
-- `runs/RUN_ID/evaluation/EVAL_ID/checkpoint_scores.csv`: 학습 스텝, 가중치 경로, 평가 seed와 에피소드 수, 평균 점수, 표준편차, 최저 및 최고 점수.
-- 같은 디렉터리의 TensorBoard 로그: `eval/mean_score`, `eval/std_score`, `eval/min_score`, `eval/max_score`를 학습 스텝별로 기록합니다.
-
-```bash
-tensorboard --logdir runs/RUN_ID/evaluation/EVAL_ID
-```
-
-TensorBoard에서 `eval/mean_score`를 선택하면 가중치를 저장한 각 학습 스텝에서 평가한 평균 게임 점수의 변화를 그래프로 확인할 수 있습니다. 단, 평균 점수가 높다고 해서 항상 이후 스텝에서도 성능이 향상되는 것은 아닙니다.
-
-### 3.3. 저장된 가중치에서 새 학습 시작 (선택)
-
-평가와 달리, 다음 명령은 기존 가중치를 초기값으로 사용하여 새로운 학습을 시작합니다.
+### 3.4. 저장된 가중치에서 새로운 학습 시작 (선택)
 
 ```bash
 python train.py --device mps --weights runs/RUN_ID/latest.pt
 ```
 
-옵티마이저, Replay Buffer, 탐색률과 스텝은 초기화됩니다. 이전 실행의 학습 상태 전체를 이어서 복원하는 것은 아닙니다. 새 실행의 스텝별 가중치 파일명도 새 실행에서 진행한 스텝을 기준으로 저장합니다.
+가중치만 불러옵니다. Adam 상태, Replay Buffer, 탐색률, 스텝 및 검증 기록은 초기화됩니다. 원본 실험 조건과 비교하려면 이전 버전의 가중치를 사용하지 않고 처음부터 학습합니다.
 
-가중치는 CPU 형식으로 저장하므로 CUDA 서버에서 학습한 `latest.pt` 파일을 맥북으로 복사하여 MPS에서 평가하거나 새로 학습할 수 있습니다.
+### 3.5. 학습 모니터링
 
-## 4. 코드 읽는 순서
+```bash
+tensorboard --logdir runs
+```
 
-1. dqn.py의 environment에서 4프레임마다 한 번 행동을 선택합니다. 최근 흑백 화면 4장을 쌓아 공의 움직임을 표현합니다. 반복 행동 확률은 0으로 설정합니다.
-2. network는 4 × 84 × 84 입력을 합성곱 3개와 완전연결층 2개에 통과시켜 행동별 Q값을 출력합니다.
-3. train.py에서 시작 시점과 생명을 잃은 직후에는 FIRE를 실행합니다. 나머지 시점에는 ε-greedy를 사용합니다. 처음 5만 스텝은 무작위로 탐색하고 이후 100만 스텝 동안 ε을 1에서 0.1까지 줄입니다.
-4. Replay는 현재와 다음 프레임을 uint8로 저장합니다. 기본 10만 전이의 화면 데이터는 약 1.41 GB입니다. 메모리가 부족하면 --capacity 50000으로 줄일 수 있습니다.
-5. Replay.add에서 보상의 부호만 저장하고 update는 이 보상과 할인율 0.99로 TD 목표를 계산합니다. 실제 게임 종료에서만 미래 Q값을 제외하고, 중간 생명 손실에서는 제외하지 않습니다. 4스텝마다 32개 전이를 뽑아 Huber 손실로 학습하며 Adam 학습률은 0.0001입니다. 1만 스텝마다 타깃 신경망을 동기화합니다. 기본 학습 길이는 행동 선택 기준 1천만 스텝입니다.
+[TensorBoard](http://localhost:6006)에서 게임 점수, 최근 100게임 평균, 손실, Q값, epsilon, 학습 속도를 확인합니다. 학습 중 별도의 검증 점수는 `validation/mean_score`에 기록합니다. 탐색하는 학습 중 점수와 검증 점수는 분리해서 해석합니다.
 
-6. train.py의 save_weights에서 학습 스텝별 가중치 파일을 보존하고 latest.pt를 갱신합니다.
-7. evaluate.py의 evaluate는 개별 모델을 평가하고, evaluate_checkpoints는 저장된 가중치를 스텝 순서로 평가하여 성능을 비교합니다.
+## 4. 최종 평가 (Evaluate)
+
+### 4.1. 논문 조건으로 평가
+
+```bash
+python evaluate.py --device mps --weights runs/RUN_ID/best.pt
+```
+
+기본 30게임, ε=0.05, 게임당 최대 18,000 raw frames로 평가합니다. 전체 게임 점수는 원점수로 계산하며 학습 보상 clipping을 적용하지 않습니다. 각 게임은 무작위 NOOP 시작을 사용합니다.
+
+학습 중에도 저장이 완료된 가중치를 평가할 수 있습니다. 마지막 가중치를 확인하려면 `latest.pt`를 사용하세요.
+
+### 4.2. 실제 플레이 관찰
+
+```bash
+python evaluate.py --device mps --weights runs/RUN_ID/best.pt --episodes 1 --render
+```
+
+렌더링 평가도 ε=0.05를 사용합니다. 중간에 생명을 잃으면 0.5초간 화면 진행을 멈춘 뒤 정책의 다음 행동을 선택합니다. 발판 위치 및 점수는 에뮬레이터 상태를 그대로 유지하며, 강제 FIRE나 중앙 이동은 실행하지 않습니다. 화면 없는 평가와 학습에는 딜레이가 없습니다.
+
+특정 체크포인트를 관찰하려면 다음처럼 파일을 지정합니다.
+
+```bash
+python evaluate.py --device mps --weights runs/RUN_ID/checkpoints/step_00125000.pt --episodes 1 --render
+```
+
+### 4.3. 모든 체크포인트 성능 비교
+
+```bash
+python evaluate.py --device mps --checkpoints runs/RUN_ID/checkpoints --episodes 30 --seed 1000
+```
+
+체크포인트별로 동일한 평가 seed를 사용합니다. 결과는 평가 실행마다 별도 경로에 저장됩니다.
+
+- `runs/RUN_ID/evaluation/EVAL_ID/checkpoint_scores.csv`: 스텝, 평균 점수, 표준편차, 최저/최고 점수 등.
+- 동일 경로의 TensorBoard 로그: `eval/mean_score`, `eval/std_score`, `eval/min_score`, `eval/max_score`.
+
+```bash
+tensorboard --logdir runs/RUN_ID/evaluation/EVAL_ID
+```
+
+최고 평균 점수의 체크포인트를 찾을 수 있지만, 같은 평가 seed로 반복 선택한 최고 점수는 새로운 독립 seed로 재확인하는 것이 좋습니다. 이전 학습 및 평가 방식의 기록과는 직접 비교하지 않습니다.
+
+## 5. 코드 읽는 순서
+
+1. `config.py`에서 기본 실험 설정을 확인합니다.
+2. `train.py`의 `train`을 처음부터 읽으면서 환경 생성, 가중치 초기화, ε-greedy 행동 선택, 전이 저장, TD 학습, 검증 및 가중치 저장 순서를 확인합니다.
+3. `train.py`에서 호출하는 `dqn.py`의 `environment`, `DQNEnvironment`, `network`, `Replay`, `td_values`, `update`는 해당 호출 지점에서 참조합니다.
+4. `evaluate.py`의 `evaluate`와 `play`에서 논문의 전체 게임 평가 조건과 가중치 사용 방식을 확인합니다.
+
+## 6. 논문 원본과 다른 부분
+
+- 원본은 Lua/Torch7/Xitari로 실행됐고, 본 프로젝트는 PyTorch/Gymnasium/ALE를 사용합니다. 같은 계산을 의도하더라도 resize 구현, 에뮬레이터 버전, 가중치 초기화, 난수와 장치별 수치 계산에는 차이가 있습니다.
+- 사용자의 요청에 따라 centered RMSProp 대신 Adam(학습률 0.0001)을 사용합니다. Adam이 Breakout에서 반드시 더 높은 점수를 내는 것은 아니며 실제 비교 실험 전까지 우열을 단정할 수 없습니다.
+- 공식 구현과 달리 학습 중 검증은 독립 환경에서 실행하여 학습 게임을 중단하지 않고, 동일한 검증 seed를 사용합니다. Replay 순환 저장에서는 덮어쓴 프레임을 참조하는 샘플을 제외합니다.
+- 체크포인트 저장 형식, TensorBoard 기록, MPS 및 CUDA 장치 지원, 화면 관찰 시 0.5초 딜레이는 현재 프로젝트의 기능입니다.
+
+참고: [논문 DOI](https://doi.org/10.1038/nature14236), [공식 DQN 코드](https://github.com/google-deepmind/dqn), [공식 Atari 환경 래퍼](https://github.com/google-deepmind/alewrap).
