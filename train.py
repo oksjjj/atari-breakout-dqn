@@ -3,6 +3,7 @@ from collections import deque
 from copy import deepcopy
 from datetime import datetime
 from pathlib import Path
+from shutil import copyfile
 from time import monotonic
 
 import numpy as np
@@ -10,6 +11,28 @@ import torch
 from torch.utils.tensorboard import SummaryWriter
 
 from dqn import Replay, device_for, environment, greedy, network, update
+
+
+DEFAULT_SAVE_INTERVAL = 100_000
+
+
+def save_weights(model, run, step):
+    """스텝별 가중치를 보존하고 latest.pt에는 가장 최근 가중치를 저장한다."""
+    checkpoints = run / "checkpoints"
+    checkpoints.mkdir(parents=True, exist_ok=True)
+    checkpoint = checkpoints / f"step_{step:08d}.pt"
+
+    # CPU 가중치로 저장하여 다른 장치에서도 읽을 수 있게 한다.
+    # 파일을 완전히 쓴 뒤 이름을 바꿔 평가 도중 미완성 파일을 읽지 않도록 한다.
+    tmp = checkpoint.with_suffix(".tmp")
+    torch.save({k: v.cpu() for k, v in model.state_dict().items()}, tmp)
+    tmp.replace(checkpoint)
+
+    latest = run / "latest.pt"
+    tmp_latest = latest.with_suffix(".tmp")
+    copyfile(checkpoint, tmp_latest)
+    tmp_latest.replace(latest)
+    return checkpoint
 
 
 def train(args):
@@ -70,10 +93,9 @@ def train(args):
                 writer.add_scalar("train/steps_per_second", speed, step)
                 writer.add_scalar("train/epsilon", epsilon, step)
                 print(f"step={step} eps={epsilon:.3f} steps/s={speed:.1f}", flush=True)
-            if step % 50_000 == 0 or step == args.steps:
-                # CPU 가중치로 저장하여 다른 장치에서도 읽을 수 있게 한다.
-                torch.save({k: v.cpu() for k, v in model.state_dict().items()}, run / "tmp.pt")
-                (run / "tmp.pt").replace(run / "latest.pt")
+            if step % args.save_interval == 0 or step == args.steps:
+                checkpoint = save_weights(model, run, step)
+                print(f"step={step} checkpoint={checkpoint}", flush=True)
     env.close()
 
 
@@ -85,7 +107,11 @@ if __name__ == "__main__":
     parser.add_argument("--warmup", type=int, default=50_000)
     parser.add_argument("--seed", type=int, default=42)
     parser.add_argument("--weights")
+    parser.add_argument("--save-interval", type=int, default=DEFAULT_SAVE_INTERVAL,
+                        help="스텝별 가중치 저장 주기 (기본값: %(default)s)")
     args = parser.parse_args()
     if args.steps < 1 or args.capacity < 35 or args.warmup < 32:
         parser.error("steps >= 1, capacity >= 35, warmup >= 32")
+    if args.save_interval < 1:
+        parser.error("--save-interval은 1 이상이어야 합니다")
     train(args)

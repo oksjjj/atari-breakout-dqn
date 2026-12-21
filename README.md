@@ -54,10 +54,10 @@ python evaluate.py --device mps --episodes 1 --render
 
 ### 2.2. 짧은 학습으로 동작 점검 (선택)
 
-200스텝만 실행하고 64스텝부터 가중치 업데이트를 시작하여 학습 코드가 정상적으로 작동하는지 확인합니다. 점수 향상을 판단하기에는 너무 짧은 실행입니다.
+200스텝만 실행하고 64스텝부터 가중치 업데이트를 시작하여 학습 코드가 정상적으로 작동하는지 확인합니다. 점수 향상을 판단하기에는 너무 짧은 실행입니다. 100스텝과 200스텝의 가중치도 저장하여 일괄 평가 기능을 점검할 수 있습니다.
 
 ```bash
-python train.py --device mps --steps 200 --warmup 64 --capacity 100
+python train.py --device mps --steps 200 --warmup 64 --capacity 100 --save-interval 100
 ```
 
 ### 2.3. 본 학습
@@ -71,7 +71,29 @@ python train.py --device mps
 - ε-greedy 정책으로 행동을 선택하고, 전이를 Replay Buffer에 저장합니다.
 - warmup 스텝에 도달하면 4스텝마다 Replay Buffer에서 데이터를 추출하여 DQN의 가중치를 업데이트합니다.
 - 실행을 시작할 때 출력되는 `run=runs/...` 경로에 학습 로그와 가중치를 저장합니다.
-- 50,000스텝마다, 그리고 설정한 전체 스텝을 정상적으로 완료했을 때 `latest.pt`를 갱신합니다.
+- 기본 100,000스텝마다 해당 시점의 가중치를 `checkpoints/`에 별도 파일로 보존하고 `latest.pt`도 갱신합니다. 마지막 스텝에 도달하면 저장 주기와 관계없이 저장합니다.
+
+
+저장 구조의 예시는 다음과 같습니다.
+
+```text
+runs/RUN_ID/
+├── checkpoints/
+│   ├── step_00100000.pt
+│   ├── step_00200000.pt
+│   ├── ...
+│   └── step_10000000.pt
+├── latest.pt
+└── TensorBoard 로그 파일
+```
+
+`latest.pt`는 가장 최근에 저장된 가중치이고, `checkpoints/`에는 이전 학습 단계의 가중치도 남습니다. 여기서 스텝은 에피소드 수가 아니라 환경에서 행동을 선택한 횟수입니다. `--save-interval`로 저장 주기를 변경할 수 있습니다.
+
+```bash
+python train.py --device mps --save-interval 50000
+```
+
+기본 1천만 스텝과 저장 주기 10만 스텝으로 학습하면 스텝별 가중치 100개와 최신 가중치 1개가 저장됩니다. 가중치 파일 한 개는 약 6.5 MiB이므로, 기본 설정의 가중치 저장 공간은 약 650~660 MiB입니다. 저장 주기를 짧게 설정할수록 필요한 저장 공간이 증가합니다.
 
 학습이 끝났다고 해서 평가가 자동으로 실행되지는 않습니다. 저장된 `latest.pt`를 이용해 3절의 평가 명령을 별도로 실행합니다.
 
@@ -111,7 +133,34 @@ python evaluate.py --device mps --weights runs/RUN_ID/latest.pt --episodes 10 --
 python evaluate.py --device mps --episodes 10 --render
 ```
 
-### 3.2. 저장된 가중치에서 새 학습 시작 (선택)
+### 3.2. 학습 스텝별 가중치 일괄 평가
+
+중간에 저장한 가중치를 모두 평가하면 학습량에 따른 게임 실력의 변화를 확인할 수 있습니다. 특정 시점의 플레이만 관찰하려면 3.1의 `--weights`에 해당 스텝 파일을 지정합니다.
+
+```bash
+python evaluate.py --device mps --weights runs/RUN_ID/checkpoints/step_00100000.pt --episodes 10 --render
+```
+
+다음 명령은 모든 스텝별 가중치를 스텝 순서로 불러와 각각 10개의 에피소드를 평가합니다. 모든 모델에 동일한 평가 seed를 적용하고 가중치는 변경하지 않습니다. 일괄 평가를 시작할 때 저장되어 있는 가중치만 평가하며, 이후 학습 중 새로 저장된 가중치를 포함하려면 다시 실행합니다.
+
+```bash
+python evaluate.py --device mps --checkpoints runs/RUN_ID/checkpoints --episodes 10 --seed 1000
+```
+
+일괄 평가에는 화면 출력이 필요하지 않아 `--render`를 생략합니다. 가중치 100개를 평가하면 총 1,000개의 에피소드가 실행되므로 시간이 걸릴 수 있습니다. 짧은 동작 점검의 가중치나 `--episodes 1`로 먼저 확인할 수 있습니다.
+
+평가 결과는 실행마다 별도 디렉터리에 저장됩니다.
+
+- `runs/RUN_ID/evaluation/EVAL_ID/checkpoint_scores.csv`: 학습 스텝, 가중치 경로, 평가 seed와 에피소드 수, 평균 점수, 표준편차, 최저 및 최고 점수.
+- 같은 디렉터리의 TensorBoard 로그: `eval/mean_score`, `eval/std_score`, `eval/min_score`, `eval/max_score`를 학습 스텝별로 기록합니다.
+
+```bash
+tensorboard --logdir runs/RUN_ID/evaluation
+```
+
+TensorBoard에서 `eval/mean_score`를 선택하면 가중치를 저장한 각 학습 스텝에서 평가한 평균 게임 점수의 변화를 그래프로 확인할 수 있습니다. 단, 평균 점수가 높다고 해서 항상 이후 스텝에서도 성능이 향상되는 것은 아닙니다.
+
+### 3.3. 저장된 가중치에서 새 학습 시작 (선택)
 
 평가와 달리, 다음 명령은 기존 가중치를 초기값으로 사용하여 새로운 학습을 시작합니다.
 
@@ -119,7 +168,7 @@ python evaluate.py --device mps --episodes 10 --render
 python train.py --device mps --weights runs/RUN_ID/latest.pt
 ```
 
-옵티마이저, Replay Buffer, 탐색률과 스텝은 초기화됩니다. 이전 실행의 학습 상태 전체를 이어서 복원하는 것은 아닙니다.
+옵티마이저, Replay Buffer, 탐색률과 스텝은 초기화됩니다. 이전 실행의 학습 상태 전체를 이어서 복원하는 것은 아닙니다. 새 실행의 스텝별 가중치 파일명도 새 실행에서 진행한 스텝을 기준으로 저장합니다.
 
 가중치는 CPU 형식으로 저장하므로 CUDA 서버에서 학습한 `latest.pt` 파일을 맥북으로 복사하여 MPS에서 평가하거나 새로 학습할 수 있습니다.
 
@@ -130,3 +179,6 @@ python train.py --device mps --weights runs/RUN_ID/latest.pt
 3. train.py에서 시작 시점과 생명을 잃은 직후에는 FIRE를 실행합니다. 나머지 시점에는 ε-greedy를 사용합니다. 처음 5만 스텝은 무작위로 탐색하고 이후 100만 스텝 동안 ε을 1에서 0.1까지 줄입니다.
 4. Replay는 현재와 다음 프레임을 uint8로 저장합니다. 기본 10만 전이의 화면 데이터는 약 1.41 GB입니다. 메모리가 부족하면 --capacity 50000으로 줄일 수 있습니다.
 5. update는 보상의 부호만 사용하고 할인율 0.99로 TD 목표를 계산합니다. 4스텝마다 32개 전이를 뽑아 Huber 손실로 학습하며 Adam 학습률은 0.0001입니다. 1만 스텝마다 타깃 신경망을 동기화합니다. 기본 학습 길이는 행동 선택 기준 1천만 스텝입니다.
+
+6. train.py의 save_weights에서 학습 스텝별 가중치 파일을 보존하고 latest.pt를 갱신합니다.
+7. evaluate.py의 evaluate는 개별 모델을 평가하고, evaluate_checkpoints는 저장된 가중치를 스텝 순서로 평가하여 성능을 비교합니다.
