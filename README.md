@@ -22,13 +22,15 @@ py -3.12 -m venv .venv
 
 **NVIDIA GPU**를 사용한다면 먼저 [PyTorch 설치 페이지](https://pytorch.org/get-started/locally/)에서 운영체제, Pip, Python, 드라이버가 지원하는 CUDA 버전을 선택하고 표시된 설치 명령을 가상환경에서 실행하세요. 맥북은 바로 다음 단계로 진행합니다.
 
+이후 실행 예시는 Apple Silicon Mac의 MPS 기준입니다. CUDA 서버에서는 장치 지정의 `mps`를 `cuda`로 바꾸세요.
+
 ```bash
 python -m pip install -r requirements.txt
-python -c "from dqn import device_for; print(device_for('auto'))"
+python -c "from dqn import device_for; print(device_for('mps'))"
 python -m unittest -v
 ```
 
-자동 선택 순서는 CUDA → MPS → CPU입니다. 테스트는 자동으로 선택한 장치에서 실제 게임 화면으로 역전파와 가중치 변경을 확인합니다. 예상과 달리 cpu가 출력되면 아래 명령으로 설치 상태를 확인하세요.
+장치를 지정하지 않을 때 자동 선택 순서는 CUDA → MPS → CPU입니다. 테스트는 자동으로 선택한 장치에서 실제 게임 화면으로 역전파와 가중치 변경을 확인합니다. MPS를 사용할 수 없다는 오류가 발생하면 아래 명령으로 설치 상태를 확인하세요.
 
 ```bash
 python -c "import torch,platform; print(platform.machine(), torch.__version__, torch.version.cuda, torch.cuda.is_available(), torch.backends.mps.is_available())"
@@ -39,23 +41,22 @@ python -c "import torch,platform; print(platform.machine(), torch.__version__, t
 먼저 무작위 플레이를 관찰합니다. 화면이 없는 서버에서는 --render를 생략하세요.
 
 ```bash
-python evaluate.py --episodes 1 --render
+python evaluate.py --device mps --episodes 1 --render
 ```
 
 짧은 동작 점검에서는 64스텝부터 학습을 시작합니다. 점수 향상을 판단하기에는 짧은 실행입니다.
 
 ```bash
-python train.py --steps 200 --warmup 64 --capacity 100
+python train.py --device mps --steps 200 --warmup 64 --capacity 100
 ```
 
-본 학습은 아래 명령 중 하나를 선택하세요. 장치를 지정하면 해당 장치 사용이 불가능할 때 오류로 알려 드립니다.
+본 학습은 아래 명령으로 실행하세요. 장치를 지정하면 해당 장치 사용이 불가능할 때 오류로 알려 드립니다.
 
 ```bash
-python train.py
 python train.py --device mps
-python train.py --device cuda
-python train.py --device cpu
 ```
+
+CUDA 서버에서는 `--device cuda`, CPU에서는 `--device cpu`를 사용하세요. 장치 옵션을 생략하거나 `--device auto`를 사용하면 자동으로 선택합니다.
 
 다른 터미널에서 같은 가상환경을 활성화하고 아래 명령을 실행한 뒤 [TensorBoard](http://localhost:6006)를 엽니다.
 
@@ -70,8 +71,8 @@ tensorboard --logdir runs
 시작 로그의 run 경로로 아래 runs/RUN_ID를 바꾸세요. 5만 스텝마다 그리고 정상 완료 시 latest.pt를 갱신합니다. CUDA 서버에서 파일 하나만 맥북으로 복사해도 평가할 수 있습니다.
 
 ```bash
-python evaluate.py --weights runs/RUN_ID/latest.pt --episodes 10 --render
-python train.py --weights runs/RUN_ID/latest.pt
+python evaluate.py --device mps --weights runs/RUN_ID/latest.pt --episodes 10 --render
+python train.py --device mps --weights runs/RUN_ID/latest.pt
 ```
 
 두 번째 명령은 가중치로 새 학습을 시작합니다. 옵티마이저, 리플레이 버퍼, 탐색률과 스텝은 초기화됩니다. 평가 시 발사 이후에는 Q값이 가장 큰 행동을 선택합니다.
