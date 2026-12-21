@@ -24,12 +24,6 @@ def environment(render=False):
     return gym.wrappers.FrameStackObservation(env, stack_size=4)
 
 
-def movement_actions(action_meanings):
-    """좌우 이동 명령에 해당하는 action ID를 반환한다."""
-    return {i for i, name in enumerate(action_meanings)
-            if "LEFT" in name or "RIGHT" in name}
-
-
 def network(actions):
     return nn.Sequential(
         nn.Conv2d(4, 32, 8, 4), nn.ReLU(),
@@ -68,8 +62,7 @@ class Replay:
         self.frames[i], self.following[i] = state[-1], nxt[-1]
         self.start[i] = self.first
         self.actions[i] = action
-        # 호출부에서 계산한 학습 보상을 다시 clipping하지 않고 그대로 보존한다.
-        self.rewards[i] = reward
+        self.rewards[i] = np.sign(reward)
         self.terminal[i] = terminated
         self.count += 1
         if terminated or truncated:
@@ -92,7 +85,7 @@ class Replay:
 def update(model, target, optimizer, batch):
     states, following, actions, rewards, terminal = batch
     q = model(states).gather(1, actions[:, None]).squeeze(1)
-    # terminal 전이(생명 1개 학습의 첫 생명 손실 포함)는 미래 보상을 제외한다. 시간 제한만 발생한 경우는 유지한다.
+    # 실제 게임 종료 때만 미래 보상을 제외한다. 시간 제한에서는 유지한다.
     with torch.no_grad():
         y = rewards + 0.99 * (1 - terminal) * target(following).amax(1)
     loss = nn.functional.smooth_l1_loss(q, y)

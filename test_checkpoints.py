@@ -59,29 +59,19 @@ class TestCheckpoints(unittest.TestCase):
                 (root / name).touch()
 
             device = torch.device("cpu")
-            metrics = [{"mean_score": 3.0, "std_score": 1.0, "min_score": 2.0, "max_score": 4.0,
-                        "mean_moves": 3.0, "mean_length": 6.0, "mean_move_ratio": 0.5},
-                       {"mean_score": 12.0, "std_score": 2.0, "min_score": 10.0, "max_score": 14.0,
-                        "mean_moves": 2.0, "mean_length": 8.0, "mean_move_ratio": 0.25}]
-            with patch("evaluate.evaluate", side_effect=metrics) as mocked:
+            with patch("evaluate.evaluate", side_effect=[[2, 4], [10, 14]]) as mocked:
                 output = evaluate_checkpoints(root, device, episodes=2, seed=1000)
 
             self.assertEqual([call.args for call in mocked.call_args_list], [
-                (root / "step_2.pt", device, 2, 1000, False, True),
-                (root / "step_10.pt", device, 2, 1000, False, True),
+                (root / "step_2.pt", device, 2, 1000, False),
+                (root / "step_10.pt", device, 2, 1000, False),
             ])
-            self.assertEqual(output.parent.name, "single_life")
             with (output / "checkpoint_scores.csv").open(newline="", encoding="utf-8") as f:
                 rows = list(csv.DictReader(f))
             self.assertEqual([int(r["step"]) for r in rows], [2, 10])
             self.assertEqual([float(r["mean_score"]) for r in rows], [3.0, 12.0])
             self.assertEqual([float(r["std_score"]) for r in rows], [1.0, 2.0])
-            self.assertEqual([float(r["mean_moves"]) for r in rows], [3.0, 2.0])
-            self.assertEqual([float(r["mean_move_ratio"]) for r in rows], [0.5, 0.25])
             self.assertTrue(all(r["seed"] == "1000" and r["episodes"] == "2" for r in rows))
-            self.assertTrue(all(r["evaluation_mode"] == "single_life" for r in rows))
             events = EventAccumulator(str(output)).Reload()
             self.assertEqual([(x.step, x.value) for x in events.Scalars("eval/mean_score")],
                              [(2, 3.0), (10, 12.0)])
-            self.assertEqual([(x.step, x.value) for x in events.Scalars("eval/mean_move_ratio")],
-                             [(2, 0.5), (10, 0.25)])
