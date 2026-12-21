@@ -50,7 +50,7 @@ python -c "import torch,platform; print(platform.machine(), torch.__version__, t
 python evaluate.py --device mps --episodes 1 --render
 ```
 
-기본적으로 생명이 모두 소진되어 게임이 종료될 때까지 플레이합니다. 첫 번째 생명 손실 시 종료하려면 `--single-life`를 추가합니다. 화면이 없는 서버에서는 `--render`를 생략하세요.
+기본적으로 첫 번째 생명을 잃으면 플레이를 종료합니다. 생명이 모두 소진되어 전체 게임이 끝날 때까지 관찰하려면 `--full-game`을 추가합니다. 화면이 없는 서버에서는 `--render`를 생략하세요.
 
 ### 2.2. 짧은 학습으로 동작 점검 (선택)
 
@@ -137,45 +137,39 @@ python evaluate.py --device mps --weights runs/RUN_ID/latest.pt --episodes 1 --r
 - `latest.pt`에 저장된 DQN의 가중치를 불러옵니다.
 - 게임 시작 및 생명을 잃은 직후에는 FIRE를 실행하고, 그 외에는 Q값이 가장 높은 행동을 선택합니다.
 - 에피소드별 점수와 전체 평균 점수를 출력합니다.
-- `--render` 옵션으로 실제 게임 화면을 관찰합니다. 화면 출력 여부와 관계없이 전체 게임 평가가 기본입니다.
+- `--render` 옵션으로 실제 게임 화면을 관찰합니다. 학습과 동일하게 화면 출력 여부와 관계없이 생명 1개 평가가 기본입니다.
 - 평가 과정에서는 가중치를 업데이트하지 않습니다.
 
 
-화면 출력 여부와 관계없이 전체 게임 평가가 기본이며, `--single-life`를 명시한 경우에만 첫 번째 생명 손실 시 종료합니다.
+화면 출력 여부와 관계없이 생명 1개 평가가 기본이며, 첫 번째 생명 손실 시 에피소드를 종료합니다.
 
 | 실행 옵션 | 평가 종료 조건 |
 | --- | --- |
-| `--render` | 전체 게임 종료 또는 시간 제한 (화면 출력) |
-| 렌더링 없음 | 게임 종료(모든 생명 손실 등) 또는 시간 제한 |
-| `--render --single-life` | 첫 번째 생명 손실, 게임 종료 또는 시간 제한 (화면 출력) |
-| `--single-life` | 첫 번째 생명 손실 시 종료 (렌더링 여부 무관) |
+| `--render` | 첫 번째 생명 손실, 게임 종료 또는 시간 제한 (화면 출력) |
+| 렌더링 없음 | 첫 번째 생명 손실, 게임 종료 또는 시간 제한 |
+| `--single-life` | 생명 1개 평가를 명시 (기본값) |
+| `--full-game` | 게임 종료(모든 생명 손실 등) 또는 시간 제한 (렌더링 여부 무관) |
 
-화면을 보면서 공을 처음 놓친 시점에 평가를 종료하려면 `--single-life`를 지정하세요. `--full-game`으로 전체 게임 평가를 명시할 수도 있습니다.
-
-```bash
-python evaluate.py --device mps --weights runs/RUN_ID/latest.pt --episodes 1 --render --single-life
-```
-
-기본 학습 모드인 생명 1개 학습의 성능을 측정할 때에는 화면 출력 없이도 `--single-life`를 지정합니다.
-
-```bash
-python evaluate.py --device mps --weights runs/RUN_ID/latest.pt --episodes 10 --single-life
-```
-
-기존 DQN 연구 결과나 이전의 전체 게임 평가 점수와 비교하려면 화면 출력 없이 전체 게임 평가를 수행합니다.
+기본 학습 모드인 생명 1개 학습의 성능을 측정하려면 화면 출력 없이 다음과 같이 실행합니다.
 
 ```bash
 python evaluate.py --device mps --weights runs/RUN_ID/latest.pt --episodes 10
+```
+
+기존 전체 게임 학습 결과와 비교하려면 `--full-game`을 지정합니다. 화면을 관찰할 때에도 같은 옵션을 사용합니다.
+
+```bash
+python evaluate.py --device mps --weights runs/RUN_ID/latest.pt --episodes 10 --full-game
 ```
 
 평가에서는 게임 자체의 생명 수나 학습 환경을 바꾸지 않습니다. 생명 1개 평가의 경우 화면에 남은 생명이 표시되더라도 첫 손실 시점에 에피소드를 종료하며, 전체 게임 점수와 생명 1개 점수는 직접 비교하지 않습니다.
 
 **학습이 완전히 종료될 때까지 기다릴 필요는 없습니다.** 첫 `latest.pt`가 저장된 이후에는 학습 중에도 다른 터미널에서 평가를 실행할 수 있습니다. 평가를 시작할 때 불러온 가중치로 해당 평가를 수행합니다.
 
-학습 전 무작위 정책과 생명 1개 기준의 점수를 비교하려면 아래 명령으로 동일한 기본 평가 seed와 에피소드 수를 사용합니다. 전체 게임 점수를 비교하려면 양쪽 평가에서 `--single-life`를 생략합니다.
+학습 전 무작위 정책과 생명 1개 기준의 점수를 비교하려면 아래 명령으로 동일한 기본 평가 seed와 에피소드 수를 사용합니다. 전체 게임 점수를 비교하려면 양쪽 평가에 `--full-game`을 지정합니다.
 
 ```bash
-python evaluate.py --device mps --episodes 10 --single-life
+python evaluate.py --device mps --episodes 10
 ```
 
 ### 3.2. 학습 스텝별 가중치 일괄 평가
@@ -183,16 +177,16 @@ python evaluate.py --device mps --episodes 10 --single-life
 중간에 저장한 가중치를 모두 평가하면 학습량에 따른 게임 실력의 변화를 확인할 수 있습니다. 특정 시점의 플레이만 관찰하려면 3.1의 `--weights`에 해당 스텝 파일을 지정합니다.
 
 ```bash
-python evaluate.py --device mps --weights runs/RUN_ID/checkpoints/step_00100000.pt --episodes 1 --render --single-life
+python evaluate.py --device mps --weights runs/RUN_ID/checkpoints/step_00100000.pt --episodes 1 --render
 ```
 
 다음 명령은 모든 스텝별 가중치를 스텝 순서로 불러와 각각 10개의 에피소드를 평가합니다. 모든 모델에 동일한 평가 seed를 적용하고 가중치는 변경하지 않습니다. 일괄 평가를 시작할 때 저장되어 있는 가중치만 평가하며, 이후 학습 중 새로 저장된 가중치를 포함하려면 다시 실행합니다.
 
 ```bash
-python evaluate.py --device mps --checkpoints runs/RUN_ID/checkpoints --episodes 10 --seed 1000 --single-life
+python evaluate.py --device mps --checkpoints runs/RUN_ID/checkpoints --episodes 10 --seed 1000
 ```
 
-일괄 평가에는 화면 출력이 필요하지 않아 `--render`를 생략합니다. 위 명령은 생명 1개 기준의 학습 성능을 비교합니다. 기존 전체 게임 학습 결과를 비교하려면 `--single-life`를 생략하세요(평가의 기본값은 전체 게임). 가중치 100개를 평가하면 총 1,000개의 에피소드가 실행되므로 시간이 걸릴 수 있습니다. 짧은 동작 점검의 가중치나 `--episodes 1`로 먼저 확인할 수 있습니다.
+일괄 평가에는 화면 출력이 필요하지 않아 `--render`를 생략합니다. 위 명령은 생명 1개 기준의 학습 성능을 비교합니다. 기존 전체 게임 학습 결과를 비교하려면 `--full-game`을 지정하세요. 가중치 100개를 평가하면 총 1,000개의 에피소드가 실행되므로 시간이 걸릴 수 있습니다. 짧은 동작 점검의 가중치나 `--episodes 1`로 먼저 확인할 수 있습니다.
 
 평가 결과는 실행마다 별도 디렉터리에 저장되며, 평가 종료 조건별로 경로를 구분합니다.
 

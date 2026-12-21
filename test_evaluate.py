@@ -27,15 +27,15 @@ class TestEvaluate(unittest.TestCase):
         env.reset.assert_called_once_with(seed=1000)
         return scores, env.step.call_args_list
 
-    def test_render_defaults_to_full_game(self):
+    def test_render_defaults_to_single_life(self):
         scores, actions = self.run_episode(render=True)
-        self.assertEqual(scores, [7])
-        self.assertEqual(actions, [call(1), call(2), call(1)])
+        self.assertEqual(scores, [3])
+        self.assertEqual(actions, [call(1), call(2)])
 
-    def test_headless_defaults_to_full_game(self):
+    def test_headless_defaults_to_single_life(self):
         scores, actions = self.run_episode(render=False)
-        self.assertEqual(scores, [7])
-        self.assertEqual(actions, [call(1), call(2), call(1)])
+        self.assertEqual(scores, [3])
+        self.assertEqual(actions, [call(1), call(2)])
 
     def test_full_game_override_with_render(self):
         scores, actions = self.run_episode(render=True, single_life=False)
@@ -47,12 +47,12 @@ class TestEvaluate(unittest.TestCase):
         self.assertEqual(scores, [3])
         self.assertEqual(actions, [call(1), call(2)])
 
-    def test_single_life_override_without_render(self):
-        scores, actions = self.run_episode(render=False, single_life=True)
-        self.assertEqual(scores, [3])
-        self.assertEqual(actions, [call(1), call(2)])
+    def test_full_game_override_without_render(self):
+        scores, actions = self.run_episode(render=False, single_life=False)
+        self.assertEqual(scores, [7])
+        self.assertEqual(actions, [call(1), call(2), call(1)])
 
-    def test_single_life_batch_records_mode(self):
+    def test_render_batch_defaults_to_single_life(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory) / "checkpoints"
             root.mkdir()
@@ -60,8 +60,7 @@ class TestEvaluate(unittest.TestCase):
             weights.touch()
             with patch("evaluate.evaluate", return_value=[3]) as mocked, \
                     patch("evaluate.SummaryWriter"):
-                output = evaluate_checkpoints(root, "cpu", episodes=1, seed=1000,
-                                              render=True, single_life=True)
+                output = evaluate_checkpoints(root, "cpu", episodes=1, seed=1000, render=True)
 
             mocked.assert_called_once_with(weights, "cpu", 1, 1000, True, True)
             self.assertEqual(output.parent.name, "single_life")
@@ -70,7 +69,7 @@ class TestEvaluate(unittest.TestCase):
             self.assertEqual(row["evaluation_mode"], "single_life")
             self.assertEqual(float(row["mean_score"]), 3)
 
-    def test_render_batch_defaults_to_full_game(self):
+    def test_full_game_batch_override(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory) / "checkpoints"
             root.mkdir()
@@ -78,7 +77,8 @@ class TestEvaluate(unittest.TestCase):
             weights.touch()
             with patch("evaluate.evaluate", return_value=[7]) as mocked, \
                     patch("evaluate.SummaryWriter"):
-                output = evaluate_checkpoints(root, "cpu", episodes=1, seed=1000, render=True)
+                output = evaluate_checkpoints(root, "cpu", episodes=1, seed=1000,
+                                              render=True, single_life=False)
 
             mocked.assert_called_once_with(weights, "cpu", 1, 1000, True, False)
             self.assertEqual(output.parent.name, "full_game")
