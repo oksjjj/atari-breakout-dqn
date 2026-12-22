@@ -124,11 +124,17 @@ if __name__ == "__main__":
     mode.add_argument("--checkpoints", type=Path, help="일괄 평가할 스텝별 가중치 디렉터리")
     parser.add_argument("--render", action="store_true")
     parser.add_argument("--episodes", type=int, default=EVAL_EPISODES)
-    parser.add_argument("--seed", type=int, default=EVAL_SEED)
+    parser.add_argument("--seed", type=int, help="단독 렌더링은 기본 무작위, 그 외에는 고정 시드")
     parser.add_argument("--device", choices=["auto", "cpu", "mps", "cuda"], default="auto")
     args = parser.parse_args()
     if args.episodes < 1:
         parser.error("episodes >= 1")
+    if args.seed is None:
+        if args.render and args.checkpoints is None:
+            args.seed = int(np.random.default_rng().integers(0, 2**31))
+            print(f"seed={args.seed}")
+        else:
+            args.seed = EVAL_SEED
     device = device_for(args.device)
     if args.checkpoints is not None:
         try:
