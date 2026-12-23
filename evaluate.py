@@ -8,7 +8,7 @@ import torch
 
 from config import (ACTION_REPEAT, CLEAR_SCORE, EVAL_EPISODES, EVAL_EPSILON, EVAL_MAX_FRAMES,
                     EVAL_SEED, LIFE_LOSS_DELAY_SECONDS, RANDOM_ACTION_REPEAT)
-from dqn import clear_bonus, device_for, environment, network, select_action
+from dqn import life_penalty, device_for, environment, network, select_action
 
 
 RENDER_NO_SCORE_FRAMES = 2 * 60  # 게임 시간 2초 (초당 60프레임)
@@ -99,12 +99,13 @@ def play(model, device, seed, episodes=None, step_budget=None,
             model = network(env.action_space.n)
             model.load_state_dict(torch.load(weights, map_location="cpu", weights_only=True))
             model.to(device).eval()
+        fire = None if human else env.env.unwrapped.get_action_meanings().index("FIRE")
         render_ai = render and not human and model is not None
         while (episodes is None or len(scores) < episodes) and \
                 (step_budget is None or total_steps < step_budget):
             state, info = env.reset(seed=seed + len(scores),
                                     random_start=episodes is not None or total_steps > 0)
-            score = 0.0
+            score = penalties = 0.0
             steps = 0
             life_lost = False
             no_score_frames = 0
@@ -113,9 +114,8 @@ def play(model, device, seed, episodes=None, step_budget=None,
                     action = read_action()
                     if action is None:
                         return scores  # 중단한 게임은 평균에서 제외한다.
-                elif render_ai and life_lost:
-                    # AI 관찰 시에만 대기 직후 한 번 발사하고 다음 스텝부터 정책에 맡긴다.
-                    action = env.env.unwrapped.get_action_meanings().index("FIRE")
+                elif steps == 0 or life_lost:
+                    action = fire
                 else:
                     epsilon = policy_epsilon
                     if render_ai:
@@ -126,19 +126,19 @@ def play(model, device, seed, episodes=None, step_budget=None,
                 score += reward
                 steps += 1
                 total_steps += 1
+                penalties += life_penalty(info["lives"], new_info["lives"])
                 life_lost = new_info["lives"] < info["lives"]
                 if render_ai:
                     # 득점하거나 생명을 잃으면 탐색을 끝낸다. 재발사 대기는 세지 않는다.
                     no_score_frames = 0 if reward > 0 or life_lost else no_score_frames + repeat
                 info = new_info
                 if score >= CLEAR_SCORE or done or timeout or (max_frames is not None and steps * repeat >= max_frames):
-                    bonus = clear_bonus(score, info["lives"])
                     if raw_scores is not None:
                         raw_scores.append(score)
-                    scores.append(score + bonus)
+                    scores.append(score + penalties)
                     if verbose and episodes is not None:
                         print(f"episode={len(scores)} raw={score:g} lives={info['lives']} "
-                              f"bonus={bonus:g} score={scores[-1]:g}")
+                              f"penalty={penalties:g} score={scores[-1]:g}")
                     break
                 if step_budget is not None and total_steps >= step_budget:
                     # 원본의 주기적 평가처럼 예산 종료 시 미완료 게임은 제외한다.

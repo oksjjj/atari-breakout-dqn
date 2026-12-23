@@ -5,20 +5,33 @@ import numpy as np
 import torch
 
 from config import ADAM_LR, DISCOUNT, EPSILON_DECAY_STEPS, HISTORY_LENGTH, WARMUP
-from dqn import (DQNEnvironment, Replay, clear_bonus, device_for, environment, epsilon_at,
+from dqn import (DQNEnvironment, Replay, life_penalty, device_for, environment, epsilon_at,
                  network, td_values, update)
 
 
 class TestDQN(unittest.TestCase):
-    def test_clear_bonus(self):
-        self.assertEqual(clear_bonus(432, 5), 0)
-        self.assertEqual(clear_bonus(863, 5), 0)
-        self.assertEqual(clear_bonus(864, 0), 0)
-        self.assertEqual(clear_bonus(864, 3), 3)
+    def test_life_penalty(self):
+        self.assertEqual(life_penalty(5, 5), 0)
+        self.assertEqual(life_penalty(1, 0), -50)
+        self.assertEqual(life_penalty(5, 3), -100)
         replay = Replay(10)
         frame = np.zeros((4, 84, 84), np.uint8)
-        replay.add(frame, 0, 7, frame, True, bonus=clear_bonus(864, 3))
-        self.assertEqual(replay.rewards[0], 4)
+        replay.add(frame, 0, 7, frame, True, penalty=life_penalty(5, 4))
+        self.assertEqual(replay.rewards[0], -49)
+
+    @patch("evaluate.environment")
+    def test_auto_fire_and_score(self, environment):
+        from evaluate import play
+        env = environment.return_value.__enter__.return_value
+        env.env.unwrapped.get_action_meanings.return_value = ["NOOP", "FIRE"]
+        env.reset.return_value = (None, {"lives": 5})
+        env.step.side_effect = [(None, 432, False, False, {"lives": 4}),
+                                (None, 432, False, False, {"lives": 4})]
+        raw = []
+        scores = play(None, "cpu", 1, episodes=1, raw_scores=raw, verbose=False)
+        self.assertEqual(env.step.call_args_list, [call(1), call(1)])
+        self.assertEqual(raw, [864])
+        self.assertEqual(scores, [814])
 
     def test_device(self):
         for cuda, mps, expected in [(True, True, "cuda"), (False, True, "mps"),

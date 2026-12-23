@@ -17,7 +17,7 @@ from config import (
     REPLAY_CAPACITY, TARGET_INTERVAL, TRAIN_SEED, TRAIN_STEPS,
     UPDATE_INTERVAL, VALIDATION_SIZE, WARMUP, TD_CLIP,
 )
-from dqn import (Replay, clear_bonus, device_for, environment, epsilon_at,
+from dqn import (Replay, life_penalty, device_for, environment, epsilon_at,
                  network, select_action, td_values, update)
 from evaluate import play
 
@@ -82,8 +82,10 @@ def _train(args, run):
         writer.add_text("config", str({**vars(args), "optimizer": "Adam"}))
         scores = deque(maxlen=100)
         state, info = env.reset(seed=args.seed, random_start=False)
+        fire = env.env.unwrapped.get_action_meanings().index("FIRE")
+        launch = True
         boundary = game_over = False
-        score = length = 0
+        score = length = penalties = 0
         validation_batch = None
         best_score = -float("inf")
         start = monotonic()
@@ -92,7 +94,7 @@ def _train(args, run):
             previous_steps = step - 1
             epsilon = epsilon_at(previous_steps, args.warmup)
             if not boundary:
-                action = select_action(model, state, device, epsilon, rng, env.action_space.n)
+                action = fire if launch else select_action(model, state, device, epsilon, rng, env.action_space.n)
 
             if previous_steps == args.warmup + 1:
                 validation_batch = replay.sample(VALIDATION_SIZE, device)
@@ -105,25 +107,28 @@ def _train(args, run):
             if boundary:
                 # 중간 생명 손실은 학습 이력만 끊고 게임 자체를 다시 시작하지 않는다.
                 state, info = env.reset() if game_over else env.resume()
+                launch = True
                 boundary = game_over = False
             else:
                 nxt, reward, done, timeout, new_info = env.step(action)
+                launch = False
                 life_lost = new_info["lives"] < info["lives"]
                 score += reward
                 game_over = done or timeout or score >= CLEAR_SCORE
-                bonus = clear_bonus(score, new_info["lives"])
+                penalty = life_penalty(info["lives"], new_info["lives"])
+                penalties += penalty
                 boundary = game_over or life_lost
-                replay.add(state, action, reward, nxt, boundary, bonus=bonus)
+                replay.add(state, action, reward, nxt, boundary, penalty=penalty)
                 state, info = nxt, new_info
                 length += 1
                 if game_over:
                     writer.add_scalar("episode/raw_score", score, step)
-                    score += bonus
+                    score += penalties
                     scores.append(score)
                     writer.add_scalar("episode/score", score, step)
                     writer.add_scalar("episode/mean100", np.mean(scores), step)
                     writer.add_scalar("episode/length", length, step)
-                    score = length = 0
+                    score = length = penalties = 0
 
             # 평가가 중단되어도 동기화 시점의 가중치는 보존한다.
             sync = step % TARGET_INTERVAL == 0
