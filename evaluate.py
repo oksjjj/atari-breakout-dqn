@@ -79,31 +79,6 @@ def game_window(env, human):
         pygame.display.quit()
 
 
-@contextmanager
-def live_score(enabled):
-    """터미널 한 줄을 갱신하고 창을 닫아도 다음 출력은 새 줄에서 시작한다."""
-    active = False
-
-    def show(episode, lives, raw, *, penalty=None):
-        nonlocal active
-        if penalty is not None:
-            summary = (f"episode={episode} raw={raw:g} lives={lives} "
-                       f"penalty={penalty:g} score={raw + penalty:g}")
-            print(("\r" if active else "") + summary, flush=True)
-            active = False
-            return
-        if not enabled:
-            return
-        print(f"\repisode={episode} lives={lives} raw={raw:g}", end="", flush=True)
-        active = True
-
-    try:
-        yield show
-    finally:
-        if active:
-            print(flush=True)
-
-
 def play(model, device, seed, episodes=None, step_budget=None,
          max_frames=EVAL_MAX_FRAMES, render=False, weights=None, human=False,
          policy_epsilon=EVAL_EPSILON, verbose=True, raw_scores=None):
@@ -118,7 +93,6 @@ def play(model, device, seed, episodes=None, step_budget=None,
     total_steps = 0
     with (
         environment(action_repeat=repeat, max_frames=max_frames) as env,
-        live_score(verbose and (render or human)) as show_score,
         game_window(env, human) if render or human else nullcontext() as read_action,
     ):
         if weights is not None:
@@ -132,7 +106,6 @@ def play(model, device, seed, episodes=None, step_budget=None,
             state, info = env.reset(seed=seed + len(scores),
                                     random_start=episodes is not None or total_steps > 0)
             score = penalties = 0.0
-            show_score(len(scores) + 1, info["lives"], score)
             steps = 0
             life_lost = False
             no_score_frames = 0
@@ -154,7 +127,6 @@ def play(model, device, seed, episodes=None, step_budget=None,
                 steps += 1
                 total_steps += 1
                 penalties += life_penalty(info["lives"], new_info["lives"])
-                lives_changed = new_info["lives"] != info["lives"]
                 life_lost = new_info["lives"] < info["lives"]
                 if render_ai:
                     # 득점하거나 생명을 잃으면 탐색을 끝낸다. 재발사 대기는 세지 않는다.
@@ -165,10 +137,9 @@ def play(model, device, seed, episodes=None, step_budget=None,
                         raw_scores.append(score)
                     scores.append(score + penalties)
                     if verbose and episodes is not None:
-                        show_score(len(scores), info["lives"], score, penalty=penalties)
+                        print(f"episode={len(scores)} raw={score:g} lives={info['lives']} "
+                              f"penalty={penalties:g} score={scores[-1]:g}", flush=True)
                     break
-                if reward or lives_changed:
-                    show_score(len(scores) + 1, info["lives"], score)
                 if step_budget is not None and total_steps >= step_budget:
                     # 원본의 주기적 평가처럼 예산 종료 시 미완료 게임은 제외한다.
                     break
