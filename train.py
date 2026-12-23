@@ -51,7 +51,7 @@ def train(args):
     rng = np.random.default_rng(args.seed)
     torch.manual_seed(args.seed)
     run = Path("runs") / datetime.now().strftime("%Y%m%d-%H%M%S-%f")
-    print(f"device={device} run={run} optimizer=Adam", flush=True)
+    print(f"device={device} run={run} optimizer=Adam capacity={args.capacity}", flush=True)
     with environment(training=True) as env, SummaryWriter(str(run)) as writer:
         model = network(env.action_space.n)
         if args.weights:
@@ -67,6 +67,7 @@ def train(args):
         score = length = 0
         validation_batch = None
         best_score = -float("inf")
+        eval_log = "eval_mean=N/A"
         start = monotonic()
         for step in range(1, args.steps + 1):
             # 원본의 numSteps는 생명 종료 상태도 하나의 관측 스텝으로 계산한다.
@@ -115,8 +116,10 @@ def train(args):
                 model.train()
                 start += monotonic() - evaluation_start
                 writer.add_scalar("validation/episodes", len(results), step)
+                eval_log = f"eval_mean=N/A eval_step={step} episodes=0"
                 if results:
                     mean_score = float(np.mean(results))
+                    eval_log = f"eval_mean={mean_score:.2f} eval_step={step} episodes={len(results)}"
                     writer.add_scalar("validation/mean_score", mean_score, step)
                     print(f"step={step} validation_score={mean_score:.2f} episodes={len(results)}",
                           flush=True)
@@ -132,7 +135,7 @@ def train(args):
                 speed = step / max(monotonic() - start, 1e-9)
                 writer.add_scalar("train/steps_per_second", speed, step)
                 writer.add_scalar("train/epsilon", epsilon, step)
-                print(f"step={step} eps={epsilon:.3f} steps/s={speed:.1f}", flush=True)
+                print(f"step={step} eps={epsilon:.3f} steps/s={speed:.1f} {eval_log}", flush=True)
             if step % args.save_interval == 0 or step == args.steps:
                 checkpoint = save_weights(model, run, step)
                 print(f"step={step} checkpoint={checkpoint}", flush=True)
