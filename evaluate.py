@@ -138,7 +138,7 @@ def play(model, device, seed, episodes=None, step_budget=None,
                     scores.append(score + penalties)
                     if verbose and episodes is not None:
                         print(f"episode={len(scores)} raw={score:g} lives={info['lives']} "
-                              f"penalty={penalties:g} score={scores[-1]:g}", flush=True)
+                              f"score={scores[-1]:g}", flush=True)
                     break
                 if step_budget is not None and total_steps >= step_budget:
                     # 원본의 주기적 평가처럼 예산 종료 시 미완료 게임은 제외한다.
