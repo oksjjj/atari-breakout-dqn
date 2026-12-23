@@ -63,6 +63,7 @@ def play(model, device, seed, episodes=None, step_budget=None,
     if human:
         repeat = 1
     rng = np.random.default_rng(seed)
+    epsilon = 0.0 if render else EVAL_EPSILON
     total_steps = 0
     with (
         environment(render=render and not human, action_repeat=repeat, max_frames=max_frames) as env,
@@ -84,7 +85,7 @@ def play(model, device, seed, episodes=None, step_budget=None,
                     if action is None:
                         return scores  # 중단한 게임은 평균에서 제외한다.
                 else:
-                    action = select_action(model, state, device, EVAL_EPSILON, rng, env.action_space.n)
+                    action = select_action(model, state, device, epsilon, rng, env.action_space.n)
                 state, reward, done, timeout, new_info = env.step(action)
                 score += reward
                 steps += 1
@@ -105,8 +106,10 @@ def play(model, device, seed, episodes=None, step_budget=None,
 
 
 def evaluate(weights, device, episodes, seed, render=False, human=False):
-    """원점수로 논문의 평가 조건(ε=0.05, 한 게임 최대 5분)을 측정한다."""
-    policy = "human" if human else ("epsilon_greedy" if weights else "random")
+    """AI는 화면 관찰 시 greedy, 일반 평가 시 논문의 ε-greedy 정책을 사용한다."""
+    policy = "human" if human else "random"
+    if weights is not None and not human:
+        policy = "greedy" if render else "epsilon_greedy"
     print(f"device={device} policy={policy}", flush=True)
     scores = play(None, device, seed, episodes=episodes, render=render, weights=weights, human=human)
     if scores:
