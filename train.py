@@ -64,7 +64,13 @@ def _train(args, run):
     device = device_for(args.device)
     rng = np.random.default_rng(args.seed)
     torch.manual_seed(args.seed)
-    print(f"device={device} run={run} optimizer=Adam capacity={args.capacity}", flush=True)
+    if not args.eval_interval:
+        eval_config = "evaluation=off"
+    elif args.eval_steps is None:
+        eval_config = f"episodes={VALIDATION_EPISODES}"
+    else:
+        eval_config = f"eval_steps={args.eval_steps}"
+    print(f"device={device} run={run} optimizer=Adam capacity={args.capacity} {eval_config}", flush=True)
     with environment(training=True) as env, SummaryWriter(str(run)) as writer:
         model = network(env.action_space.n)
         if args.weights:
@@ -126,6 +132,7 @@ def _train(args, run):
             # 주기적 평가에서는 Replay Buffer와 optimizer를 수정하지 않는다.
             # 독립 환경으로 학습 중인 게임을 보존하고 동일한 검증 seed를 사용한다.
             eval_log = ""
+            best_log = ""
             if args.eval_interval and step % args.eval_interval == 0:
                 evaluation_start = monotonic()
                 model.eval()
@@ -140,15 +147,17 @@ def _train(args, run):
                     model.train()
                 start += monotonic() - evaluation_start
                 writer.add_scalar("validation/episodes", len(results), step)
-                eval_log = " eval_mean=N/A episodes=0"
+                eval_log = " eval_mean=N/A"
                 if results:
                     mean_score = float(np.mean(results))
-                    eval_log = f" eval_mean={mean_score:.2f} episodes={len(results)}"
+                    eval_log = f" eval_mean={mean_score:.2f}"
                     writer.add_scalar("validation/mean_score", mean_score, step)
                     if mean_score > best_score:
                         best_score = mean_score
                         save_snapshot(model, run, "best")
-                        eval_log += " best=True"
+                        best_log = " best=True"
+                if args.eval_steps is not None:
+                    eval_log += f" episodes={len(results)}"
                 if validation_batch is not None:
                     with torch.no_grad():
                         q, y, max_q = td_values(model, target, validation_batch)
@@ -158,7 +167,7 @@ def _train(args, run):
                 speed = step / max(monotonic() - start, 1e-9)
                 writer.add_scalar("train/steps_per_second", speed, step)
                 writer.add_scalar("train/epsilon", epsilon, step)
-                print(f"step={step} eps={epsilon:.3f} steps/s={speed:.1f}{eval_log}", flush=True)
+                print(f"step={step}{eval_log} eps={epsilon:.3f} steps/s={speed:.1f}{best_log}", flush=True)
 
 
 
