@@ -65,7 +65,7 @@ python -c "import torch,platform; print(platform.machine(), torch.__version__, t
 | Adam learning rate | 0.0001 (기존 프로젝트 설정) |
 | 학습 길이 | 50,000,000스텝 |
 | 학습 중 검증 | 10,000스텝마다 10게임 평균, ε=0 |
-| 체크포인트 저장 | latest.pt는 10,000스텝마다, 스텝별 보관은 125,000스텝마다 |
+| 모델 저장 | latest.pt는 10,000스텝마다 및 정상 종료 시, best.pt는 검증 최고점 갱신 시 |
 | 학습 seed | 1 |
 | 최종 평가 | ε=0.05, 30게임, 게임당 최대 18,000 raw frames (약 5분) |
 
@@ -100,7 +100,7 @@ python evaluate.py --device mps --episodes 1 --render
 ### 3.2. 짧은 동작 점검 (선택)
 
 ```bash
-python train.py --device mps --steps 200 --warmup 64 --capacity 100 --eval-interval 0 --save-interval 100
+python train.py --device mps --steps 200 --warmup 64 --capacity 100 --eval-interval 0
 ```
 
 이 명령은 학습 코드와 저장 기능만 빠르게 검증합니다. 본 학습의 설정과는 다른 작은 실험이며 논문 성능을 판단할 수 없습니다.
@@ -117,20 +117,15 @@ python train.py --device mps
 
 ```text
 runs/RUN_ID/
-├── checkpoints/
-│   ├── step_00125000.pt
-│   ├── step_00250000.pt
-│   └── ...
+├── train.log
 ├── latest.pt
 ├── best.pt
 └── TensorBoard 로그 파일
 ```
 
 - `latest.pt`: 마지막으로 저장한 가중치.
-- `checkpoints/`: 스텝별 가중치. 마지막 스텝도 항상 저장합니다.
+- `train.log`에 학습 진행 상황과 평가 점수를 기록합니다.
 - `best.pt`: 주기적 검증의 완료 게임 평균 점수가 가장 높은 시점의 가중치. 완료된 검증 게임이 있어야 생성됩니다.
-
-기본값으로 학습하면 체크포인트 400개가 저장됩니다. 가중치 파일당 약 6.5 MiB이므로 약 2.6 GiB의 저장 공간이 필요합니다. `--save-interval`로 저장 주기를 조절할 수 있습니다.
 
 ### 3.4. 저장된 가중치에서 새로운 학습 시작 (선택)
 
@@ -168,30 +163,7 @@ python evaluate.py --device mps --weights runs/RUN_ID/best.pt --episodes 1 --ren
 
 모델을 `--render`로 실행하면 `policy=conditional_epsilon_greedy`로 시작합니다. 평소에는 최대 Q값의 행동을 선택합니다(ε=0). 게임 시간으로 2초(120프레임, 30스텝) 동안 득점이 없으면 ε=0.1로 탐색합니다. 벽돌을 깨면 다음 행동부터 ε=0으로 돌아갑니다. 새 게임이나 생명 손실 시 무득점 시간을 초기화하며 재발사 대기는 제외합니다. 최대 Q값이 같은 행동이 여러 개면 그중 하나를 무작위로 선택합니다. 별도 실행하는 화면 없는 AI 평가는 ε=0.05를 유지합니다. AI 렌더링 중 생명을 잃고 게임이 계속되면 0.5초 대기 후 `FIRE`를 한 번 자동으로 선택합니다. 다음 스텝부터 다시 Greedy 정책을 따릅니다. 첫 발사는 모델이 결정하며 발판 위치와 점수는 에뮬레이터 상태를 유지합니다. 화면 없는 평가와 학습에는 딜레이가 없습니다.
 
-특정 체크포인트를 관찰하려면 다음처럼 파일을 지정합니다.
-
-```bash
-python evaluate.py --device mps --weights runs/RUN_ID/checkpoints/step_00125000.pt --episodes 1 --render
-```
-
-### 4.3. 모든 체크포인트 성능 비교
-
-```bash
-python evaluate.py --device mps --checkpoints runs/RUN_ID/checkpoints --episodes 30 --seed 1000
-```
-
-체크포인트별로 동일한 평가 seed를 사용합니다. 결과는 평가 실행마다 별도 경로에 저장됩니다.
-
-- `runs/RUN_ID/evaluation/EVAL_ID/checkpoint_scores.csv`: 스텝, 평균 점수, 표준편차, 최저/최고 점수 등.
-- 동일 경로의 TensorBoard 로그: `eval/mean_score`, `eval/std_score`, `eval/min_score`, `eval/max_score`.
-
-```bash
-tensorboard --logdir runs/RUN_ID/evaluation/EVAL_ID
-```
-
-최고 평균 점수의 체크포인트를 찾을 수 있지만, 같은 평가 seed로 반복 선택한 최고 점수는 새로운 독립 seed로 재확인하는 것이 좋습니다. 이전 학습 및 평가 방식의 기록과는 직접 비교하지 않습니다.
-
-### 4.4. 키보드로 직접 플레이
+### 4.3. 키보드로 직접 플레이
 
 기존 가상환경에서는 `python -m pip install pygame-ce`를 한 번 실행하세요.
 
@@ -201,7 +173,7 @@ python evaluate.py --human --episodes 3
 
 게임 창이 자동으로 열립니다. 좌우 방향키로 이동하고 스페이스바로 첫 공과 생명을 잃은 뒤의 공을 발사합니다. 한 게임은 모든 생명을 잃거나 18,000프레임에 도달하면 끝납니다. Esc 또는 창 닫기로 종료하면 완료한 게임만 평균에 포함합니다. 완료한 게임이 없으면 평균을 출력하지 않습니다.
 
-모델 없이 CPU에서 실행하며 `--weights`, `--checkpoints`와 함께 사용할 수 없습니다. 매 실행마다 새 시드를 사용하며 `--seed`로 지정할 수 있습니다. 다음은 출력 예시입니다.
+모델 없이 CPU에서 실행하며 `--weights`와 함께 사용할 수 없습니다. 매 실행마다 새 시드를 사용하며 `--seed`로 지정할 수 있습니다. 다음은 출력 예시입니다.
 
 ```text
 device=cpu policy=human
@@ -223,6 +195,6 @@ mean=15.00
 - 원본은 Lua/Torch7/Xitari로 실행됐고, 본 프로젝트는 PyTorch/Gymnasium/ALE를 사용합니다. 같은 계산을 의도하더라도 resize 구현, 에뮬레이터 버전, 가중치 초기화, 난수와 장치별 수치 계산에는 차이가 있습니다.
 - 사용자의 요청에 따라 centered RMSProp 대신 Adam(학습률 0.0001)을 사용합니다. Adam이 Breakout에서 반드시 더 높은 점수를 내는 것은 아니며 실제 비교 실험 전까지 우열을 단정할 수 없습니다.
 - 공식 구현과 달리 학습 중 검증은 독립 환경에서 실행하여 학습 게임을 중단하지 않고, 동일한 검증 seed를 사용합니다. Replay 순환 저장에서는 덮어쓴 프레임을 참조하는 샘플을 제외합니다.
-- 체크포인트 저장 형식, TensorBoard 기록, MPS 및 CUDA 장치 지원, 화면 관찰 시 0.5초 딜레이는 현재 프로젝트의 기능입니다.
+- 모델 가중치 저장 형식, TensorBoard 기록, MPS 및 CUDA 장치 지원, 화면 관찰 시 0.5초 딜레이는 현재 프로젝트의 기능입니다.
 
 참고: [논문 DOI](https://doi.org/10.1038/nature14236), [공식 DQN 코드](https://github.com/google-deepmind/dqn), [공식 Atari 환경 래퍼](https://github.com/google-deepmind/alewrap).

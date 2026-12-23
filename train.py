@@ -6,7 +6,6 @@ from collections import deque
 from copy import deepcopy
 from datetime import datetime
 from pathlib import Path
-from shutil import copyfile
 from time import monotonic
 
 import numpy as np
@@ -15,31 +14,12 @@ from torch.utils.tensorboard import SummaryWriter
 
 from config import (
     ADAM_LR, BATCH_SIZE, EVAL_INTERVAL, EVAL_SEED, VALIDATION_EPISODES, PROGRESS_INTERVAL,
-    REPLAY_CAPACITY, SAVE_INTERVAL, TARGET_INTERVAL, TRAIN_SEED, TRAIN_STEPS,
+    REPLAY_CAPACITY, TARGET_INTERVAL, TRAIN_SEED, TRAIN_STEPS,
     UPDATE_INTERVAL, VALIDATION_SIZE, WARMUP, TD_CLIP,
 )
 from dqn import (Replay, device_for, environment, epsilon_at,
                  network, select_action, td_values, update)
 from evaluate import play
-
-
-def save_weights(model, run, step):
-    """스텝별 가중치를 보존하고 latest.pt에는 가장 최근 가중치를 저장한다."""
-    checkpoints = run / "checkpoints"
-    checkpoints.mkdir(parents=True, exist_ok=True)
-    checkpoint = checkpoints / f"step_{step:08d}.pt"
-
-    # CPU 가중치로 저장하여 다른 장치에서도 읽을 수 있게 한다.
-    # 파일을 완전히 쓴 뒤 이름을 바꿔 평가 도중 미완성 파일을 읽지 않도록 한다.
-    tmp = checkpoint.with_suffix(".tmp")
-    torch.save({k: v.cpu() for k, v in model.state_dict().items()}, tmp)
-    tmp.replace(checkpoint)
-
-    latest = run / "latest.pt"
-    tmp_latest = latest.with_suffix(".tmp")
-    copyfile(checkpoint, tmp_latest)
-    tmp_latest.replace(latest)
-    return checkpoint
 
 
 def save_snapshot(model, run, name):
@@ -141,10 +121,7 @@ def _train(args, run):
             sync = step % TARGET_INTERVAL == 0
             if sync:
                 target.load_state_dict(model.state_dict())
-            if step % args.save_interval == 0 or step == args.steps:
-                checkpoint = save_weights(model, run, step)
-                print(f"step={step} checkpoint={checkpoint}", flush=True)
-            elif sync:
+            if sync or step == args.steps:
                 save_snapshot(model, run, "latest")
 
             # 주기적 평가에서는 Replay Buffer와 optimizer를 수정하지 않는다.
@@ -196,8 +173,6 @@ def parse_args():
     parser.add_argument("--seed", type=int, default=TRAIN_SEED)
     parser.add_argument("--weights")
     parser.add_argument("--lr", type=float, default=ADAM_LR, help="Adam 학습률")
-    parser.add_argument("--save-interval", type=int, default=SAVE_INTERVAL,
-                        help="스텝별 가중치 저장 주기")
     parser.add_argument("--eval-interval", type=int, default=EVAL_INTERVAL,
                         help="학습 중 검증 주기 (0: 검증 생략)")
     parser.add_argument("--eval-steps", type=int,
@@ -205,8 +180,8 @@ def parse_args():
     args = parser.parse_args()
     if args.steps < 1 or args.capacity < BATCH_SIZE + 4 or args.warmup < BATCH_SIZE:
         parser.error("steps >= 1, capacity >= 36, warmup >= 32")
-    if args.save_interval < 1 or args.eval_interval < 0 or (args.eval_steps is not None and args.eval_steps < 1):
-        parser.error("save-interval >= 1, eval-interval >= 0, eval-steps >= 1")
+    if args.eval_interval < 0 or (args.eval_steps is not None and args.eval_steps < 1):
+        parser.error("eval-interval >= 0, eval-steps >= 1")
     if not np.isfinite(args.lr) or args.lr <= 0:
         parser.error("--lr은 양의 유한한 값이어야 합니다")
     return args
