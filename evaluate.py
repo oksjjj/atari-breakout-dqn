@@ -79,11 +79,15 @@ def play(model, device, seed, episodes=None, step_budget=None,
                                     random_start=episodes is not None or total_steps > 0)
             score = 0.0
             steps = 0
+            life_lost = False
             while True:
                 if human:
                     action = read_action()
                     if action is None:
                         return scores  # 중단한 게임은 평균에서 제외한다.
+                elif render and model is not None and life_lost:
+                    # AI 관찰 시에만 대기 직후 한 번 발사하고 다음 스텝부터 정책에 맡긴다.
+                    action = env.env.unwrapped.get_action_meanings().index("FIRE")
                 else:
                     action = select_action(model, state, device, epsilon, rng, env.action_space.n)
                 state, reward, done, timeout, new_info = env.step(action)
