@@ -84,7 +84,8 @@ def game_window(env, human):
 
 
 def play(model, device, seed, episodes=None, step_budget=None,
-         max_frames=EVAL_MAX_FRAMES, render=False, weights=None, human=False):
+         max_frames=EVAL_MAX_FRAMES, render=False, weights=None, human=False,
+         policy_epsilon=EVAL_EPSILON, verbose=True):
     """전체 게임 평가. 학습 중 검증은 스텝 예산, 최종 평가는 게임 수로 제한한다."""
     if (episodes is None) == (step_budget is None):
         raise ValueError("episodes 또는 step_budget 중 하나만 지정해야 합니다")
@@ -120,7 +121,7 @@ def play(model, device, seed, episodes=None, step_budget=None,
                     # AI 관찰 시에만 대기 직후 한 번 발사하고 다음 스텝부터 정책에 맡긴다.
                     action = env.env.unwrapped.get_action_meanings().index("FIRE")
                 else:
-                    epsilon = EVAL_EPSILON
+                    epsilon = policy_epsilon
                     if render_ai:
                         epsilon = (RENDER_EXPLORATION_EPSILON
                                    if no_score_frames >= RENDER_NO_SCORE_FRAMES else 0.0)
@@ -136,7 +137,7 @@ def play(model, device, seed, episodes=None, step_budget=None,
                 info = new_info
                 if done or timeout or (max_frames is not None and steps * repeat >= max_frames):
                     scores.append(score)
-                    if episodes is not None:
+                    if verbose and episodes is not None:
                         print(f"episode={len(scores)} score={score:g}")
                     break
                 if step_budget is not None and total_steps >= step_budget:
