@@ -177,7 +177,12 @@ def _train(args, run):
                 speed = step / max(monotonic() - start, 1e-9)
                 writer.add_scalar("train/steps_per_second", speed, step)
                 writer.add_scalar("train/epsilon", epsilon, step)
-                print(f"step={step}{eval_log} eps={epsilon:.3f} steps/s={speed:.1f}{best_log}", flush=True)
+                # count는 순환 저장 이후에도 증가하므로 실제 저장량은 용량으로 제한한다.
+                used = min(replay.count, replay.size)
+                fill = 100 * used / replay.size
+                writer.add_scalar("replay/fill_percent", fill, step)
+                print(f"step={step}{eval_log} eps={epsilon:.3f} steps/s={speed:.1f} "
+                      f"replay={used:,}({fill:.1f}%){best_log}", flush=True)
 
 
 
