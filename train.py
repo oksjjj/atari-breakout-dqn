@@ -13,11 +13,11 @@ import torch
 from torch.utils.tensorboard import SummaryWriter
 
 from config import (
-    ADAM_LR, BATCH_SIZE, EVAL_INTERVAL, EVAL_SEED, VALIDATION_EPISODES, PROGRESS_INTERVAL,
+    ADAM_LR, CLEAR_SCORE, BATCH_SIZE, EVAL_INTERVAL, EVAL_SEED, VALIDATION_EPISODES, PROGRESS_INTERVAL,
     REPLAY_CAPACITY, TARGET_INTERVAL, TRAIN_SEED, TRAIN_STEPS,
     UPDATE_INTERVAL, VALIDATION_SIZE, WARMUP, TD_CLIP,
 )
-from dqn import (Replay, device_for, environment, epsilon_at,
+from dqn import (Replay, clear_bonus, device_for, environment, epsilon_at,
                  network, select_action, td_values, update)
 from evaluate import play
 
@@ -109,13 +109,16 @@ def _train(args, run):
             else:
                 nxt, reward, done, timeout, new_info = env.step(action)
                 life_lost = new_info["lives"] < info["lives"]
-                game_over = done or timeout
-                boundary = game_over or life_lost
-                replay.add(state, action, reward, nxt, boundary)
-                state, info = nxt, new_info
                 score += reward
+                game_over = done or timeout or score >= CLEAR_SCORE
+                bonus = clear_bonus(score, new_info["lives"])
+                boundary = game_over or life_lost
+                replay.add(state, action, reward, nxt, boundary, bonus=bonus)
+                state, info = nxt, new_info
                 length += 1
                 if game_over:
+                    writer.add_scalar("episode/raw_score", score, step)
+                    score += bonus
                     scores.append(score)
                     writer.add_scalar("episode/score", score, step)
                     writer.add_scalar("episode/mean100", np.mean(scores), step)
@@ -134,21 +137,23 @@ def _train(args, run):
             eval_log = ""
             best_log = ""
             if args.eval_interval and step % args.eval_interval == 0:
+                raw_scores = []
                 evaluation_start = monotonic()
                 model.eval()
                 try:
                     if args.eval_steps is None:
                         results = play(model, device, EVAL_SEED, episodes=VALIDATION_EPISODES,
-                                       policy_epsilon=0.0, verbose=False)
+                                       policy_epsilon=0.0, verbose=False, raw_scores=raw_scores)
                     else:
                         results = play(model, device, EVAL_SEED, step_budget=args.eval_steps,
-                                       max_frames=None)
+                                       max_frames=None, raw_scores=raw_scores)
                 finally:
                     model.train()
                 start += monotonic() - evaluation_start
                 writer.add_scalar("validation/episodes", len(results), step)
                 eval_log = " eval_mean=N/A"
                 if results:
+                    writer.add_scalar("validation/raw_mean_score", np.mean(raw_scores), step)
                     mean_score = float(np.mean(results))
                     eval_log = f" eval_mean={mean_score:.2f}"
                     writer.add_scalar("validation/mean_score", mean_score, step)

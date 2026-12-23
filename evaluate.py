@@ -6,9 +6,9 @@ from time import sleep
 import numpy as np
 import torch
 
-from config import (ACTION_REPEAT, EVAL_EPISODES, EVAL_EPSILON, EVAL_MAX_FRAMES,
+from config import (ACTION_REPEAT, CLEAR_SCORE, EVAL_EPISODES, EVAL_EPSILON, EVAL_MAX_FRAMES,
                     EVAL_SEED, LIFE_LOSS_DELAY_SECONDS, RANDOM_ACTION_REPEAT)
-from dqn import device_for, environment, network, select_action
+from dqn import clear_bonus, device_for, environment, network, select_action
 
 
 RENDER_NO_SCORE_FRAMES = 2 * 60  # 게임 시간 2초 (초당 60프레임)
@@ -81,7 +81,7 @@ def game_window(env, human):
 
 def play(model, device, seed, episodes=None, step_budget=None,
          max_frames=EVAL_MAX_FRAMES, render=False, weights=None, human=False,
-         policy_epsilon=EVAL_EPSILON, verbose=True):
+         policy_epsilon=EVAL_EPSILON, verbose=True, raw_scores=None):
     """전체 게임 평가. 학습 중 검증은 스텝 예산, 최종 평가는 게임 수로 제한한다."""
     if (episodes is None) == (step_budget is None):
         raise ValueError("episodes 또는 step_budget 중 하나만 지정해야 합니다")
@@ -131,10 +131,14 @@ def play(model, device, seed, episodes=None, step_budget=None,
                     # 득점하거나 생명을 잃으면 탐색을 끝낸다. 재발사 대기는 세지 않는다.
                     no_score_frames = 0 if reward > 0 or life_lost else no_score_frames + repeat
                 info = new_info
-                if done or timeout or (max_frames is not None and steps * repeat >= max_frames):
-                    scores.append(score)
+                if score >= CLEAR_SCORE or done or timeout or (max_frames is not None and steps * repeat >= max_frames):
+                    bonus = clear_bonus(score, info["lives"])
+                    if raw_scores is not None:
+                        raw_scores.append(score)
+                    scores.append(score + bonus)
                     if verbose and episodes is not None:
-                        print(f"episode={len(scores)} score={score:g}")
+                        print(f"episode={len(scores)} raw={score:g} lives={info['lives']} "
+                              f"bonus={bonus:g} score={scores[-1]:g}")
                     break
                 if step_budget is not None and total_steps >= step_budget:
                     # 원본의 주기적 평가처럼 예산 종료 시 미완료 게임은 제외한다.

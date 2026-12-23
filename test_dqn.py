@@ -5,11 +5,21 @@ import numpy as np
 import torch
 
 from config import ADAM_LR, DISCOUNT, EPSILON_DECAY_STEPS, HISTORY_LENGTH, WARMUP
-from dqn import (DQNEnvironment, Replay, device_for, environment, epsilon_at,
+from dqn import (DQNEnvironment, Replay, clear_bonus, device_for, environment, epsilon_at,
                  network, td_values, update)
 
 
 class TestDQN(unittest.TestCase):
+    def test_clear_bonus(self):
+        self.assertEqual(clear_bonus(432, 5), 0)
+        self.assertEqual(clear_bonus(863, 5), 0)
+        self.assertEqual(clear_bonus(864, 0), 0)
+        self.assertEqual(clear_bonus(864, 3), 3)
+        replay = Replay(10)
+        frame = np.zeros((4, 84, 84), np.uint8)
+        replay.add(frame, 0, 7, frame, True, bonus=clear_bonus(864, 3))
+        self.assertEqual(replay.rewards[0], 4)
+
     def test_device(self):
         for cuda, mps, expected in [(True, True, "cuda"), (False, True, "mps"),
                                     (False, False, "cpu")]:

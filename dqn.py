@@ -8,9 +8,14 @@ import torch
 from torch import nn
 
 from config import (
-    ACTION_REPEAT, DISCOUNT, EPSILON_DECAY_STEPS, EPSILON_END,
+    ACTION_REPEAT, BONUS_PER_LIFE, CLEAR_SCORE, DISCOUNT, EPSILON_DECAY_STEPS, EPSILON_END,
     HISTORY_LENGTH, MAX_NOOPS, REPLAY_BUFFER_SIZE, SCREEN_SIZE, TD_CLIP,
 )
+
+
+def clear_bonus(raw_score, lives):
+    """두 벽을 모두 깬 경우에만 남은 생명에 보너스를 준다."""
+    return BONUS_PER_LIFE * lives if raw_score >= CLEAR_SCORE else 0.0
 
 
 def device_for(name):
@@ -174,9 +179,9 @@ class Replay:
         self.valid[i] = valid
         self.count += 1
 
-    def add(self, state, action, reward, nxt, terminated, truncated=False):
+    def add(self, state, action, reward, nxt, terminated, truncated=False, *, bonus=0.0):
         terminal = terminated or truncated
-        self._store(state[-1], action, np.clip(reward, -1, 1), terminal, True)
+        self._store(state[-1], action, np.clip(reward, -1, 1) + bonus, terminal, True)
         if terminal:
             # 마지막 행동의 다음 상태를 남기되 그 상태는 학습 행동 후보에서 제외한다.
             self._store(nxt[-1], 0, 0, False, False)
