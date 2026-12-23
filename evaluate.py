@@ -137,8 +137,11 @@ def play(model, device, seed, episodes=None, step_budget=None,
                         raw_scores.append(score)
                     scores.append(score + penalties)
                     if verbose and episodes is not None:
-                        print(f"episode={len(scores)} raw={score:g} lives={info['lives']} "
-                              f"score={scores[-1]:g}", flush=True)
+                        if render or human:
+                            print(f"episode={len(scores)} score={score:g} lives={info['lives']}", flush=True)
+                        else:
+                            print(f"episode={len(scores)} raw={score:g} lives={info['lives']} "
+                                  f"score={scores[-1]:g}", flush=True)
                     break
                 if step_budget is not None and total_steps >= step_budget:
                     # 원본의 주기적 평가처럼 예산 종료 시 미완료 게임은 제외한다.
@@ -154,9 +157,12 @@ def evaluate(weights, device, episodes, seed, render=False, human=False):
     if weights is not None and not human:
         policy = "conditional_epsilon_greedy" if render else "epsilon_greedy"
     print(f"device={device} policy={policy}", flush=True)
-    scores = play(None, device, seed, episodes=episodes, render=render, weights=weights, human=human)
+    raw_scores = [] if render or human else None
+    scores = play(None, device, seed, episodes=episodes, render=render, weights=weights,
+                  human=human, raw_scores=raw_scores)
     if scores:
-        print(f"mean={np.mean(scores):.2f}")
+        displayed = raw_scores if raw_scores is not None else scores
+        print(f"mean={np.mean(displayed):.2f}")
     return scores
 
 
