@@ -52,7 +52,7 @@ python -c "import torch,platform; print(platform.machine(), torch.__version__, t
 | 시작 조건 | 첫 학습 시작은 NOOP 1회, 이후 학습상 종료/새 게임에서는 NOOP 1회 + 무작위 1~30회 |
 | 학습상 terminal | 생명 손실 또는 실제 게임 종료 |
 | 평가상 종료 | 전체 게임 종료 또는 평가 시간 제한 |
-| 학습 보상 | 기본 보상을 [-1, 1]로 제한한 뒤 생명 1개 손실당 50점 차감 |
+| 학습 보상 | 기본 보상을 [-1, 1]로 제한한 뒤 생명 1개 손실당 5점 차감 |
 | Discount factor | 0.99 |
 | TD error clipping | [-1, 1] (Huber loss, beta=1) |
 | Replay Buffer | 관측 프레임 1,000,000개 |
@@ -74,8 +74,8 @@ python -c "import torch,platform; print(platform.machine(), torch.__version__, t
 - 중간에 생명을 잃으면 해당 전이의 TD 목표에 미래 Q값을 더하지 않습니다.
 - 남은 생명으로 계속 플레이합니다. 점수와 벽돌을 초기화하지 않고, 다음 학습 상태에서는 이전 생명의 프레임 이력만 0으로 초기화합니다.
 - 학습 및 AI 평가에서는 게임 시작과 생명 손실 후 첫 행동으로 FIRE를 실행합니다. 직접 플레이는 스페이스바로 발사합니다.
-- 원점수 864점에서 별도 보너스 없이 종료합니다. 학습 시 기본 보상을 클리핑한 뒤 잃은 생명마다 `LIFE_LOSS_PENALTY`(기본 −50)를 더합니다.
-- 게임 점수와 `eval_mean`, `best.pt` 선정에는 원점수에서 생명 손실당 50점을 뺀 값을 사용합니다. 원점수는 TensorBoard의 `episode/raw_score`, `validation/raw_mean_score`에서 확인합니다.
+- 원점수 864점에서 별도 보너스 없이 종료합니다. 학습 시 기본 보상을 클리핑한 뒤 잃은 생명마다 `TRAIN_LIFE_LOSS_PENALTY`(기본 −5)를 더합니다.
+- 학습 게임 점수는 원점수에서 생명 손실당 5점을 뺍니다. 평가 점수(`eval_mean`)에는 생명 손실당 `EVAL_LIFE_LOSS_PENALTY`(기본 −50)를 적용합니다. 평균이 음수여도 이전 최고점보다 높으면 `best.pt`를 갱신합니다. 원점수는 TensorBoard의 `episode/raw_score`, `validation/raw_mean_score`에서 확인합니다.
 - 평가할 때는 중간 생명 손실로 종료하지 않습니다.
 
 공식 실행 스크립트에서 학습 스텝은 관측 처리 횟수이며 terminal 관측도 포함합니다. 행동 하나는 최대 4개의 raw frame을 진행하므로 5천만 학습 스텝은 최대 약 2억 raw frames 규모입니다. 논문의 frame 표기와 구분하기 위해 이 저장소에서는 학습 스텝 단위를 사용합니다.

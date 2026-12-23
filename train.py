@@ -12,7 +12,7 @@ import numpy as np
 import torch
 from torch.utils.tensorboard import SummaryWriter
 
-from config import (
+from config import (TRAIN_LIFE_LOSS_PENALTY,
     ADAM_LR, CLEAR_SCORE, BATCH_SIZE, EVAL_INTERVAL, EVAL_SEED, VALIDATION_EPISODES, PROGRESS_INTERVAL,
     REPLAY_CAPACITY, TARGET_INTERVAL, TRAIN_SEED, TRAIN_STEPS,
     UPDATE_INTERVAL, VALIDATION_SIZE, WARMUP, TD_CLIP,
@@ -115,7 +115,7 @@ def _train(args, run):
                 life_lost = new_info["lives"] < info["lives"]
                 score += reward
                 game_over = done or timeout or score >= CLEAR_SCORE
-                penalty = life_penalty(info["lives"], new_info["lives"])
+                penalty = life_penalty(info["lives"], new_info["lives"], TRAIN_LIFE_LOSS_PENALTY)
                 penalties += penalty
                 boundary = game_over or life_lost
                 replay.add(state, action, reward, nxt, boundary, penalty=penalty)

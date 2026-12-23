@@ -4,6 +4,7 @@ from unittest.mock import MagicMock, call, patch
 import numpy as np
 import torch
 
+from config import TRAIN_LIFE_LOSS_PENALTY, EVAL_LIFE_LOSS_PENALTY
 from config import ADAM_LR, DISCOUNT, EPSILON_DECAY_STEPS, HISTORY_LENGTH, WARMUP
 from dqn import (DQNEnvironment, Replay, life_penalty, device_for, environment, epsilon_at,
                  network, td_values, update)
@@ -11,13 +12,13 @@ from dqn import (DQNEnvironment, Replay, life_penalty, device_for, environment, 
 
 class TestDQN(unittest.TestCase):
     def test_life_penalty(self):
-        self.assertEqual(life_penalty(5, 5), 0)
-        self.assertEqual(life_penalty(1, 0), -50)
-        self.assertEqual(life_penalty(5, 3), -100)
+        self.assertEqual(life_penalty(5, 5, EVAL_LIFE_LOSS_PENALTY), 0)
+        self.assertEqual(life_penalty(1, 0, EVAL_LIFE_LOSS_PENALTY), -50)
+        self.assertEqual(life_penalty(5, 3, EVAL_LIFE_LOSS_PENALTY), -100)
         replay = Replay(10)
         frame = np.zeros((4, 84, 84), np.uint8)
-        replay.add(frame, 0, 7, frame, True, penalty=life_penalty(5, 4))
-        self.assertEqual(replay.rewards[0], -49)
+        replay.add(frame, 0, 7, frame, True, penalty=life_penalty(5, 4, TRAIN_LIFE_LOSS_PENALTY))
+        self.assertEqual(replay.rewards[0], -4)
 
     @patch("evaluate.environment")
     def test_auto_fire_and_score(self, environment):

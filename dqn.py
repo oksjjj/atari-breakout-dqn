@@ -8,14 +8,14 @@ import torch
 from torch import nn
 
 from config import (
-    ACTION_REPEAT, LIFE_LOSS_PENALTY, DISCOUNT, EPSILON_DECAY_STEPS, EPSILON_END,
+    ACTION_REPEAT, DISCOUNT, EPSILON_DECAY_STEPS, EPSILON_END,
     HISTORY_LENGTH, MAX_NOOPS, REPLAY_BUFFER_SIZE, SCREEN_SIZE, TD_CLIP,
 )
 
 
-def life_penalty(before, after):
+def life_penalty(before, after, per_life):
     """실제 감소한 생명에만 감점을 적용한다."""
-    return LIFE_LOSS_PENALTY * max(0, int(before) - int(after))
+    return per_life * max(0, int(before) - int(after))
 
 
 def device_for(name):
