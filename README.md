@@ -191,6 +191,26 @@ tensorboard --logdir runs/RUN_ID/evaluation/EVAL_ID
 
 최고 평균 점수의 체크포인트를 찾을 수 있지만, 같은 평가 seed로 반복 선택한 최고 점수는 새로운 독립 seed로 재확인하는 것이 좋습니다. 이전 학습 및 평가 방식의 기록과는 직접 비교하지 않습니다.
 
+### 4.4. 키보드로 직접 플레이
+
+기존 가상환경에서는 `python -m pip install pygame-ce`를 한 번 실행하세요.
+
+```bash
+python evaluate.py --human --episodes 3
+```
+
+게임 창이 자동으로 열립니다. 좌우 방향키로 이동하고 스페이스바로 첫 공과 생명을 잃은 뒤의 공을 발사합니다. 한 게임은 모든 생명을 잃거나 18,000프레임에 도달하면 끝납니다. Esc 또는 창 닫기로 종료하면 완료한 게임만 평균에 포함합니다. 완료한 게임이 없으면 평균을 출력하지 않습니다.
+
+모델 없이 CPU에서 실행하며 `--weights`, `--checkpoints`와 함께 사용할 수 없습니다. 매 실행마다 새 시드를 사용하며 `--seed`로 지정할 수 있습니다. 다음은 출력 예시입니다.
+
+```text
+device=cpu policy=human
+episode=1 score=10
+episode=2 score=20
+episode=3 score=15
+mean=15.00
+```
+
 ## 5. 코드 읽는 순서
 
 1. `config.py`에서 기본 실험 설정을 확인합니다.
