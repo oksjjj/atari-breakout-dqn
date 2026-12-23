@@ -181,7 +181,7 @@ def _train(args, run):
                 used = min(replay.count, replay.size)
                 fill = 100 * used / replay.size
                 writer.add_scalar("replay/fill_percent", fill, step)
-                print(f"step={step}{eval_log} eps={epsilon:.3f} steps/s={speed:.1f} "
+                print(f"step={step:,}{eval_log} eps={epsilon:.3f} steps/s={speed:.1f} "
                       f"replay={used:,}({fill:.1f}%){best_log}", flush=True)
 
 
