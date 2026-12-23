@@ -63,7 +63,7 @@ python -c "import torch,platform; print(platform.machine(), torch.__version__, t
 | Target network 갱신 | 10,000스텝마다 |
 | Optimizer | Adam (논문 원본은 centered RMSProp) |
 | Adam learning rate | 0.00005 |
-| 학습 길이 | 50,000,000스텝 |
+| 학습 길이 | 100,000,000스텝 |
 | 학습 중 검증 | 10,000스텝마다 30게임 평균, ε=0 |
 | 모델 저장 | latest.pt는 10,000스텝마다 및 정상 종료 시, best.pt는 검증 최고점 갱신 시 |
 | 학습 seed | 1 |
@@ -78,7 +78,7 @@ python -c "import torch,platform; print(platform.machine(), torch.__version__, t
 - 평가 평균(`eval_mean`)이 음수여도 이전 최고점보다 높으면 `best.pt`를 갱신합니다. 원점수는 TensorBoard의 `episode/raw_score`, `validation/raw_mean_score`에서 확인합니다.
 - 평가할 때는 중간 생명 손실로 종료하지 않습니다.
 
-공식 실행 스크립트에서 학습 스텝은 관측 처리 횟수이며 terminal 관측도 포함합니다. 행동 하나는 최대 4개의 raw frame을 진행하므로 5천만 학습 스텝은 최대 약 2억 raw frames 규모입니다. 논문의 frame 표기와 구분하기 위해 이 저장소에서는 학습 스텝 단위를 사용합니다.
+공식 실행 스크립트에서 학습 스텝은 관측 처리 횟수이며 terminal 관측도 포함합니다. 행동 하나는 최대 4개의 raw frame을 진행하므로 1억 학습 스텝은 최대 약 4억 raw frames 규모입니다. 논문의 frame 표기와 구분하기 위해 이 저장소에서는 학습 스텝 단위를 사용합니다.
 
 ### Replay Buffer와 메모리
 
@@ -112,7 +112,7 @@ python train.py --device mps --steps 200 --warmup 64 --capacity 100 --eval-inter
 python train.py --device mps
 ```
 
-별도의 옵션 없이 실행하면 5천만 스텝, Adam, Replay Buffer 100만 개로 학습합니다. CUDA 서버의 경우 `--device cuda`를 사용합니다.
+별도의 옵션 없이 실행하면 1억 스텝, Adam, Replay Buffer 100만 개로 학습합니다. CUDA 서버의 경우 `--device cuda`를 사용합니다.
 
 워밍업을 포함해 1만 스텝마다 타깃 네트워크를 동기화하고 latest.pt를 먼저 저장합니다. 별도 환경에서 ε=0으로 30게임을 평가한 뒤 평균 점수가 이전 최고 기록보다 높을 때만 best.pt를 갱신합니다. 워밍업 동안에는 가중치가 변하지 않아 점수가 반복될 수 있습니다. --eval-interval 0으로 검증을 끌 수 있고 --eval-steps를 지정하면 기존 행동 스텝 기준 검증(ε=0.05)을 사용합니다.
 
