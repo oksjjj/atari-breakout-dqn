@@ -174,6 +174,11 @@ if __name__ == "__main__":
         args.render = True
     if args.episodes < 1:
         parser.error("episodes >= 1")
+    if args.render:
+        print("벽돌 1개당 점수 (화면 위에서 아래로)\n"
+              "  1~2줄  빨강 · 주황    7점\n"
+              "  3~4줄  노랑 · 초록    4점\n"
+              "  5~6줄  청록 · 파랑    1점", flush=True)
     if args.seed is None:
         if args.render:
             args.seed = int(np.random.default_rng().integers(0, 2**31))
