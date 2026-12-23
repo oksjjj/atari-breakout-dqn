@@ -80,7 +80,6 @@ def _train(args, run):
         score = length = 0
         validation_batch = None
         best_score = -float("inf")
-        eval_log = "eval_mean=N/A"
         start = monotonic()
         for step in range(1, args.steps + 1):
             # 원본의 numSteps는 생명 종료 상태도 하나의 관측 스텝으로 계산한다.
@@ -126,6 +125,7 @@ def _train(args, run):
 
             # 주기적 평가에서는 Replay Buffer와 optimizer를 수정하지 않는다.
             # 독립 환경으로 학습 중인 게임을 보존하고 동일한 검증 seed를 사용한다.
+            eval_log = ""
             if args.eval_interval and step % args.eval_interval == 0:
                 evaluation_start = monotonic()
                 model.eval()
@@ -140,27 +140,25 @@ def _train(args, run):
                     model.train()
                 start += monotonic() - evaluation_start
                 writer.add_scalar("validation/episodes", len(results), step)
-                eval_log = f"eval_mean=N/A eval_step={step} episodes=0"
+                eval_log = " eval_mean=N/A episodes=0"
                 if results:
                     mean_score = float(np.mean(results))
-                    eval_log = f"eval_mean={mean_score:.2f} eval_step={step} episodes={len(results)}"
+                    eval_log = f" eval_mean={mean_score:.2f} episodes={len(results)}"
                     writer.add_scalar("validation/mean_score", mean_score, step)
-                    print(f"step={step} validation_score={mean_score:.2f} episodes={len(results)}",
-                          flush=True)
                     if mean_score > best_score:
                         best_score = mean_score
                         save_snapshot(model, run, "best")
-                        print(f"step={step} best_mean={best_score:.2f} saved=best.pt", flush=True)
+                        eval_log += " best=True"
                 if validation_batch is not None:
                     with torch.no_grad():
                         q, y, max_q = td_values(model, target, validation_batch)
                         writer.add_scalar("validation/mean_q", max_q.mean().item(), step)
                         writer.add_scalar("validation/td_error", (y - q).abs().clamp_max(TD_CLIP).mean().item(), step)
-            if step % PROGRESS_INTERVAL == 0 or step == args.steps:
+            if eval_log or step % PROGRESS_INTERVAL == 0 or step == args.steps:
                 speed = step / max(monotonic() - start, 1e-9)
                 writer.add_scalar("train/steps_per_second", speed, step)
                 writer.add_scalar("train/epsilon", epsilon, step)
-                print(f"step={step} eps={epsilon:.3f} steps/s={speed:.1f} {eval_log}", flush=True)
+                print(f"step={step} eps={epsilon:.3f} steps/s={speed:.1f}{eval_log}", flush=True)
 
 
 
