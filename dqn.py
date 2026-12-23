@@ -9,13 +9,13 @@ from torch import nn
 
 from config import (
     ACTION_REPEAT, DISCOUNT, EPSILON_DECAY_STEPS, EPSILON_END,
-    HISTORY_LENGTH, MAX_NOOPS, REPLAY_BUFFER_SIZE, SCREEN_SIZE, TD_CLIP,
+    HISTORY_LENGTH, LIFE_LOSS_PENALTY, MAX_NOOPS, REPLAY_BUFFER_SIZE, SCREEN_SIZE, TD_CLIP,
 )
 
 
-def life_penalty(before, after, per_life):
+def life_penalty(before, after):
     """실제 감소한 생명에만 감점을 적용한다."""
-    return per_life * max(0, int(before) - int(after))
+    return LIFE_LOSS_PENALTY * max(0, int(before) - int(after))
 
 
 def device_for(name):
@@ -181,7 +181,7 @@ class Replay:
 
     def add(self, state, action, reward, nxt, terminated, truncated=False, *, penalty=0.0):
         terminal = terminated or truncated
-        self._store(state[-1], action, np.clip(reward, -1, 1) + penalty, terminal, True)
+        self._store(state[-1], action, reward + penalty, terminal, True)
         if terminal:
             # 마지막 행동의 다음 상태를 남기되 그 상태는 학습 행동 후보에서 제외한다.
             self._store(nxt[-1], 0, 0, False, False)

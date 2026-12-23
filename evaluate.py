@@ -6,7 +6,7 @@ from time import sleep
 import numpy as np
 import torch
 
-from config import (EVAL_LIFE_LOSS_PENALTY, ACTION_REPEAT, CLEAR_SCORE, EVAL_EPISODES, EVAL_EPSILON, EVAL_MAX_FRAMES,
+from config import (ACTION_REPEAT, CLEAR_SCORE, EVAL_EPISODES, EVAL_EPSILON, EVAL_MAX_FRAMES,
                     EVAL_SEED, LIFE_LOSS_DELAY_SECONDS, RANDOM_ACTION_REPEAT)
 from dqn import life_penalty, device_for, environment, network, select_action
 
@@ -126,7 +126,7 @@ def play(model, device, seed, episodes=None, step_budget=None,
                 score += reward
                 steps += 1
                 total_steps += 1
-                penalties += life_penalty(info["lives"], new_info["lives"], EVAL_LIFE_LOSS_PENALTY)
+                penalties += life_penalty(info["lives"], new_info["lives"])
                 life_lost = new_info["lives"] < info["lives"]
                 if render_ai:
                     # 득점하거나 생명을 잃으면 탐색을 끝낸다. 재발사 대기는 세지 않는다.

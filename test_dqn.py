@@ -4,7 +4,6 @@ from unittest.mock import MagicMock, call, patch
 import numpy as np
 import torch
 
-from config import TRAIN_LIFE_LOSS_PENALTY, EVAL_LIFE_LOSS_PENALTY
 from config import ADAM_LR, DISCOUNT, EPSILON_DECAY_STEPS, HISTORY_LENGTH, WARMUP
 from dqn import (DQNEnvironment, Replay, life_penalty, device_for, environment, epsilon_at,
                  network, td_values, update)
@@ -12,13 +11,13 @@ from dqn import (DQNEnvironment, Replay, life_penalty, device_for, environment, 
 
 class TestDQN(unittest.TestCase):
     def test_life_penalty(self):
-        self.assertEqual(life_penalty(5, 5, EVAL_LIFE_LOSS_PENALTY), 0)
-        self.assertEqual(life_penalty(1, 0, EVAL_LIFE_LOSS_PENALTY), -50)
-        self.assertEqual(life_penalty(5, 3, EVAL_LIFE_LOSS_PENALTY), -100)
+        self.assertEqual(life_penalty(5, 5), 0)
+        self.assertEqual(life_penalty(1, 0), -50)
+        self.assertEqual(life_penalty(5, 3), -100)
         replay = Replay(10)
         frame = np.zeros((4, 84, 84), np.uint8)
-        replay.add(frame, 0, 7, frame, True, penalty=life_penalty(5, 4, TRAIN_LIFE_LOSS_PENALTY))
-        self.assertEqual(replay.rewards[0], -4)
+        replay.add(frame, 0, 7, frame, True, penalty=life_penalty(5, 4))
+        self.assertEqual(replay.rewards[0], -43)
 
     @patch("evaluate.environment")
     def test_auto_fire_and_score(self, environment):
@@ -50,17 +49,17 @@ class TestDQN(unittest.TestCase):
         self.assertAlmostEqual(epsilon_at(WARMUP + EPSILON_DECAY_STEPS // 2, WARMUP), 0.55)
         self.assertAlmostEqual(epsilon_at(WARMUP + EPSILON_DECAY_STEPS, WARMUP), 0.1)
 
-    def test_replay_zero_pads_and_clips_without_crossing_lives(self):
+    def test_replay_zero_pads_and_preserves_rewards_without_crossing_lives(self):
         def frame(value):
             return np.full((4, 84, 84), value, np.uint8)
         replay = Replay(20)
-        replay.add(frame(10), 0, 4, frame(11), False)
+        replay.add(frame(10), 0, 14, frame(11), False)
         replay.add(frame(11), 1, 0, frame(12), True)
         replay.add(frame(20), 2, -4, frame(21), False)
         replay.add(frame(21), 3, 1, frame(22), False)
         self.assertEqual(replay._stack(np.array([1, 2, 3, 4]))[:, :, 0, 0].tolist(),
                          [[0, 0, 10, 11], [0, 10, 11, 12], [0, 0, 0, 20], [0, 0, 20, 21]])
-        self.assertEqual(replay.rewards[:5].tolist(), [1, 0, 0, -1, 1])
+        self.assertEqual(replay.rewards[:5].tolist(), [14, 0, 0, -4, 1])
         self.assertEqual(replay.valid[:5].tolist(), [True, True, False, True, True])
         self.assertEqual(replay.terminal[:5].tolist(), [False, True, False, False, False])
 
