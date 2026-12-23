@@ -1,6 +1,7 @@
 import argparse
 import csv
 import re
+from contextlib import contextmanager, nullcontext
 from datetime import datetime
 from pathlib import Path
 from time import sleep
@@ -14,16 +15,59 @@ from config import (ACTION_REPEAT, EVAL_EPISODES, EVAL_EPSILON, EVAL_MAX_FRAMES,
 from dqn import device_for, environment, network, select_action
 
 
+@contextmanager
+def keyboard(env):
+    """원본 RGB 화면을 표시하고 매 프레임 사람의 입력을 읽는다."""
+    import pygame
+
+    actions = {name: i for i, name in enumerate(env.env.unwrapped.get_action_meanings())}
+    pygame.display.init()
+    try:
+        screen = pygame.display.set_mode((640, 840))
+        pygame.display.set_caption("Breakout | Left / Right | Space: Fire | Esc: Quit")
+        clock = pygame.time.Clock()
+
+        def read():
+            frame = pygame.surfarray.make_surface(env.raw[-1].swapaxes(0, 1))
+            pygame.transform.scale(frame, screen.get_size(), screen)
+            pygame.display.flip()
+            clock.tick(60)
+            fire = False
+            for event in pygame.event.get():
+                if event.type == pygame.QUIT:
+                    return None
+                if event.type == pygame.KEYDOWN:
+                    if event.key == pygame.K_ESCAPE:
+                        return None
+                    if event.key == pygame.K_SPACE:
+                        fire = True
+            keys = pygame.key.get_pressed()
+            if fire or keys[pygame.K_SPACE]:
+                return actions["FIRE"]
+            if keys[pygame.K_LEFT] != keys[pygame.K_RIGHT]:
+                return actions["LEFT" if keys[pygame.K_LEFT] else "RIGHT"]
+            return actions["NOOP"]
+
+        yield read
+    finally:
+        pygame.display.quit()
+
+
 def play(model, device, seed, episodes=None, step_budget=None,
-         max_frames=EVAL_MAX_FRAMES, render=False, weights=None):
+         max_frames=EVAL_MAX_FRAMES, render=False, weights=None, human=False):
     """전체 게임 평가. 학습 중 검증은 스텝 예산, 최종 평가는 게임 수로 제한한다."""
     if (episodes is None) == (step_budget is None):
         raise ValueError("episodes 또는 step_budget 중 하나만 지정해야 합니다")
     scores = []
     repeat = RANDOM_ACTION_REPEAT if model is None and weights is None else ACTION_REPEAT
+    if human:
+        repeat = 1
     rng = np.random.default_rng(seed)
     total_steps = 0
-    with environment(render=render, action_repeat=repeat, max_frames=max_frames) as env:
+    with (
+        environment(render=render and not human, action_repeat=repeat, max_frames=max_frames) as env,
+        keyboard(env) if human else nullcontext() as read_action,
+    ):
         if weights is not None:
             model = network(env.action_space.n)
             model.load_state_dict(torch.load(weights, map_location="cpu", weights_only=True))
@@ -35,8 +79,12 @@ def play(model, device, seed, episodes=None, step_budget=None,
             score = 0.0
             steps = 0
             while True:
-                # FIRE를 포함한 모든 행동은 정책이 직접 선택한다.
-                action = select_action(model, state, device, EVAL_EPSILON, rng, env.action_space.n)
+                if human:
+                    action = read_action()
+                    if action is None:
+                        return scores  # 중단한 게임은 평균에서 제외한다.
+                else:
+                    action = select_action(model, state, device, EVAL_EPSILON, rng, env.action_space.n)
                 state, reward, done, timeout, new_info = env.step(action)
                 score += reward
                 steps += 1
@@ -56,11 +104,13 @@ def play(model, device, seed, episodes=None, step_budget=None,
     return scores
 
 
-def evaluate(weights, device, episodes, seed, render=False):
+def evaluate(weights, device, episodes, seed, render=False, human=False):
     """원점수로 논문의 평가 조건(ε=0.05, 한 게임 최대 5분)을 측정한다."""
-    print(f"device={device} policy={'epsilon_greedy' if weights else 'random'}")
-    scores = play(None, device, seed, episodes=episodes, render=render, weights=weights)
-    print(f"mean={np.mean(scores):.2f}")
+    policy = "human" if human else ("epsilon_greedy" if weights else "random")
+    print(f"device={device} policy={policy}", flush=True)
+    scores = play(None, device, seed, episodes=episodes, render=render, weights=weights, human=human)
+    if scores:
+        print(f"mean={np.mean(scores):.2f}")
     return scores
 
 
@@ -120,6 +170,7 @@ def evaluate_checkpoints(checkpoint_dir, device, episodes, seed, render=False):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--human", action="store_true", help="직접 플레이 (← → 이동, Space 발사, Esc 종료)")
     mode.add_argument("--weights", type=Path, help="평가할 가중치 파일")
     mode.add_argument("--checkpoints", type=Path, help="일괄 평가할 스텝별 가중치 디렉터리")
     parser.add_argument("--render", action="store_true")
@@ -127,6 +178,8 @@ if __name__ == "__main__":
     parser.add_argument("--seed", type=int, help="단독 렌더링은 기본 무작위, 그 외에는 고정 시드")
     parser.add_argument("--device", choices=["auto", "cpu", "mps", "cuda"], default="auto")
     args = parser.parse_args()
+    if args.human:
+        args.render = True
     if args.episodes < 1:
         parser.error("episodes >= 1")
     if args.seed is None:
@@ -135,11 +188,11 @@ if __name__ == "__main__":
             print(f"seed={args.seed}")
         else:
             args.seed = EVAL_SEED
-    device = device_for(args.device)
+    device = torch.device("cpu") if args.human else device_for(args.device)
     if args.checkpoints is not None:
         try:
             evaluate_checkpoints(args.checkpoints, device, args.episodes, args.seed, args.render)
         except ValueError as exc:
             parser.error(str(exc))
     else:
-        evaluate(args.weights, device, args.episodes, args.seed, args.render)
+        evaluate(args.weights, device, args.episodes, args.seed, args.render, human=args.human)
