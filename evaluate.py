@@ -19,20 +19,26 @@ RENDER_NO_SCORE_FRAMES = 2 * 60  # 게임 시간 2초 (초당 60프레임)
 RENDER_EXPLORATION_EPSILON = 0.1
 
 
+class WindowClosed(Exception):
+    """사용자가 평가 창을 닫았다."""
+
+
 @contextmanager
-def keyboard(env):
-    """원본 RGB 화면을 표시하고 매 프레임 사람의 입력을 읽는다."""
+def game_window(env, human):
+    """직접 플레이와 AI 관찰에 같은 원본 RGB 화면을 사용한다."""
+    import gymnasium as gym
     import pygame
 
     actions = {name: i for i, name in enumerate(env.env.unwrapped.get_action_meanings())}
     pygame.display.init()
     try:
         screen = pygame.display.set_mode((640, 840))
-        pygame.display.set_caption("Breakout | Left / Right | Space: Fire | Esc: Quit")
+        controls = "Left / Right | Space: Fire" if human else "Watch"
+        pygame.display.set_caption(f"Breakout | {controls} | Esc: Quit")
         clock = pygame.time.Clock()
 
-        def read():
-            frame = pygame.surfarray.make_surface(env.raw[-1].swapaxes(0, 1))
+        def draw(rgb):
+            frame = pygame.surfarray.make_surface(rgb.swapaxes(0, 1))
             pygame.transform.scale(frame, screen.get_size(), screen)
             pygame.display.flip()
             clock.tick(60)
@@ -45,6 +51,8 @@ def keyboard(env):
                         return None
                     if event.key == pygame.K_SPACE:
                         fire = True
+            if not human:
+                return True
             keys = pygame.key.get_pressed()
             if fire or keys[pygame.K_SPACE]:
                 return actions["FIRE"]
@@ -52,7 +60,25 @@ def keyboard(env):
                 return actions["LEFT" if keys[pygame.K_LEFT] else "RIGHT"]
             return actions["NOOP"]
 
-        yield read
+        if human:
+            yield lambda: draw(env.raw[-1])
+        else:
+            # 행동 반복 중에도 모든 원본 프레임을 초당 60장으로 표시한다.
+            class Viewer(gym.Wrapper):
+                def step(self, action):
+                    result = self.env.step(action)
+                    if draw(result[0]) is None:
+                        raise WindowClosed
+                    return result
+
+            original = env.env
+            env.env = Viewer(original)
+            try:
+                yield None
+            finally:
+                env.env = original
+    except WindowClosed:
+        pass  # 중단한 게임은 완료 점수에 포함하지 않는다.
     finally:
         pygame.display.quit()
 
@@ -69,8 +95,8 @@ def play(model, device, seed, episodes=None, step_budget=None,
     rng = np.random.default_rng(seed)
     total_steps = 0
     with (
-        environment(render=render and not human, action_repeat=repeat, max_frames=max_frames) as env,
-        keyboard(env) if human else nullcontext() as read_action,
+        environment(action_repeat=repeat, max_frames=max_frames) as env,
+        game_window(env, human) if render or human else nullcontext() as read_action,
     ):
         if weights is not None:
             model = network(env.action_space.n)
