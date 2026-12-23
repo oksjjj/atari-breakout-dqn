@@ -186,10 +186,12 @@ if __name__ == "__main__":
     if args.episodes < 1:
         parser.error("episodes >= 1")
     if args.render:
-        print("벽돌 1개당 점수 (화면 위에서 아래로)\n"
-              "  1~2줄  빨강 · 주황    7점\n"
-              "  3~4줄  노랑 · 초록    4점\n"
-              "  5~6줄  청록 · 파랑    1점", flush=True)
+        print("벽돌 1개당 점수와 공의 속도 변화 (위에서 아래로)\n"
+              "  1~2줄  빨강 · 주황    7점    가속 조건\n"
+              "    3줄  노랑           4점    가속 조건\n"
+              "    4줄  초록           4점    속도 유지\n"
+              "  5~6줄  청록 · 파랑    1점    속도 유지\n"
+              "상단 3줄의 벽돌을 맞히거나 패들로 공을 연속 12회 받으면 공이 빨라집니다.", flush=True)
     if args.seed is None:
         if args.render:
             args.seed = int(np.random.default_rng().integers(0, 2**31))
