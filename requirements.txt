@@ -4,3 +4,4 @@ ale-py==0.12.1
 opencv-python-headless>=4.10,<6
 numpy>=1.26,<3
 tensorboard>=2.18,<3
+pygame-ce>=2.5,<3
