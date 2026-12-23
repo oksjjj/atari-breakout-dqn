@@ -1,4 +1,7 @@
 import argparse
+import sys
+import traceback
+from contextlib import redirect_stderr, redirect_stdout
 from collections import deque
 from copy import deepcopy
 from datetime import datetime
@@ -45,12 +48,42 @@ def save_snapshot(model, run, name):
     tmp.replace(run / f"{name}.pt")
 
 
+class Tee:
+    """터미널 출력을 유지하면서 실행별 로그 파일에도 기록한다."""
+
+    def __init__(self, stream, log):
+        self.stream = stream
+        self.log = log
+
+    def write(self, text):
+        self.log.write(text)
+        return self.stream.write(text)
+
+    def flush(self):
+        self.log.flush()
+        self.stream.flush()
+
+    def __getattr__(self, name):
+        return getattr(self.stream, name)
+
+
 def train(args):
+    run = Path("runs") / datetime.now().strftime("%Y%m%d-%H%M%S-%f")
+    run.mkdir(parents=True, exist_ok=True)
+    with (run / "train.log").open("a", encoding="utf-8", buffering=1) as log:
+        with redirect_stdout(Tee(sys.stdout, log)), redirect_stderr(Tee(sys.stderr, log)):
+            try:
+                _train(args, run)
+            except (Exception, KeyboardInterrupt):
+                # 터미널에는 예외를 다시 전달하고 파일에는 종료 원인을 남긴다.
+                traceback.print_exc(file=log)
+                raise
+
+
+def _train(args, run):
     device = device_for(args.device)
     rng = np.random.default_rng(args.seed)
     torch.manual_seed(args.seed)
-    run = Path("runs") / datetime.now().strftime("%Y%m%d-%H%M%S-%f")
-    run.mkdir(parents=True, exist_ok=True)
     print(f"device={device} run={run} optimizer=Adam capacity={args.capacity}", flush=True)
     with environment(training=True) as env, SummaryWriter(str(run)) as writer:
         model = network(env.action_space.n)
