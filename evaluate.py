@@ -81,7 +81,7 @@ def game_window(env, human):
 
 def play(model, device, seed, episodes=None, step_budget=None,
          max_frames=EVAL_MAX_FRAMES, render=False, weights=None, human=False,
-         policy_epsilon=EVAL_EPSILON, verbose=True, raw_scores=None):
+         policy_epsilon=EVAL_EPSILON, verbose=True, raw_scores=None, remaining_lives=None):
     """전체 게임 평가. 학습 중 검증은 스텝 예산, 최종 평가는 게임 수로 제한한다."""
     if (episodes is None) == (step_budget is None):
         raise ValueError("episodes 또는 step_budget 중 하나만 지정해야 합니다")
@@ -135,6 +135,8 @@ def play(model, device, seed, episodes=None, step_budget=None,
                 if score >= CLEAR_SCORE or done or timeout or (max_frames is not None and steps * repeat >= max_frames):
                     if raw_scores is not None:
                         raw_scores.append(score)
+                    if remaining_lives is not None:
+                        remaining_lives.append(info["lives"])
                     scores.append(score + penalties)
                     if verbose and episodes is not None:
                         if render or human:
@@ -158,11 +160,14 @@ def evaluate(weights, device, episodes, seed, render=False, human=False):
         policy = "conditional_epsilon_greedy" if render else "epsilon_greedy"
     print(f"device={device} policy={policy}", flush=True)
     raw_scores = [] if render or human else None
+    remaining_lives = [] if render or human else None
     scores = play(None, device, seed, episodes=episodes, render=render, weights=weights,
-                  human=human, raw_scores=raw_scores)
+                  human=human, raw_scores=raw_scores, remaining_lives=remaining_lives)
     if scores:
-        displayed = raw_scores if raw_scores is not None else scores
-        print(f"mean={np.mean(displayed):.2f}")
+        if render or human:
+            print(f"mean_score={np.mean(raw_scores):.2f} mean_lives={np.mean(remaining_lives):.2f}")
+        else:
+            print(f"mean={np.mean(scores):.2f}")
     return scores
 
 
