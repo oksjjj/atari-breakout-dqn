@@ -62,7 +62,7 @@ python -c "import torch,platform; print(platform.machine(), torch.__version__, t
 | 학습 업데이트 | 8스텝마다 1회 |
 | Target network 갱신 | 20,000스텝마다 |
 | Optimizer | Adam (논문 원본은 centered RMSProp) |
-| Adam learning rate | 0.00005 |
+| Adam learning rate | 0.0001 |
 | 학습 길이 | 200,000,000스텝 |
 | 학습 중 검증 | 20,000스텝마다 30게임 평균, ε=0 |
 | 모델 저장 | latest.pt는 20,000스텝마다 및 정상 종료 시, best.pt는 검증 최고점 갱신 시 |
@@ -194,7 +194,7 @@ mean=15.00
 ## 6. 논문 원본과 다른 부분
 
 - 원본은 Lua/Torch7/Xitari로 실행됐고, 본 프로젝트는 PyTorch/Gymnasium/ALE를 사용합니다. 같은 계산을 의도하더라도 resize 구현, 에뮬레이터 버전, 가중치 초기화, 난수와 장치별 수치 계산에는 차이가 있습니다.
-- 사용자의 요청에 따라 centered RMSProp 대신 Adam(학습률 0.00005)을 사용합니다. Adam이 Breakout에서 반드시 더 높은 점수를 내는 것은 아니며 실제 비교 실험 전까지 우열을 단정할 수 없습니다.
+- 사용자의 요청에 따라 centered RMSProp 대신 Adam(학습률 0.0001)을 사용합니다. Adam이 Breakout에서 반드시 더 높은 점수를 내는 것은 아니며 실제 비교 실험 전까지 우열을 단정할 수 없습니다.
 - 공식 구현과 달리 학습 중 검증은 독립 환경에서 실행하여 학습 게임을 중단하지 않고, 동일한 검증 seed를 사용합니다. Replay 순환 저장에서는 덮어쓴 프레임을 참조하는 샘플을 제외합니다.
 - 모델 가중치 저장 형식, TensorBoard 기록, MPS 및 CUDA 장치 지원, 화면 관찰 시 0.5초 딜레이는 현재 프로젝트의 기능입니다.
 
