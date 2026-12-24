@@ -15,7 +15,7 @@ class TestDQN(unittest.TestCase):
         self.assertEqual(life_penalty(1, 0), -50)
         self.assertEqual(life_penalty(5, 3), -100)
         replay = Replay(10)
-        frame = np.zeros((4, 84, 84), np.uint8)
+        frame = np.zeros((HISTORY_LENGTH, 84, 84), np.uint8)
         replay.add(frame, 0, 7, frame, True, penalty=life_penalty(5, 4))
         self.assertEqual(replay.rewards[0], -43)
 
@@ -51,14 +51,15 @@ class TestDQN(unittest.TestCase):
 
     def test_replay_zero_pads_and_preserves_rewards_without_crossing_lives(self):
         def frame(value):
-            return np.full((4, 84, 84), value, np.uint8)
+            return np.full((HISTORY_LENGTH, 84, 84), value, np.uint8)
         replay = Replay(20)
         replay.add(frame(10), 0, 14, frame(11), False)
         replay.add(frame(11), 1, 0, frame(12), True)
         replay.add(frame(20), 2, -4, frame(21), False)
         replay.add(frame(21), 3, 1, frame(22), False)
         self.assertEqual(replay._stack(np.array([1, 2, 3, 4]))[:, :, 0, 0].tolist(),
-                         [[0, 0, 10, 11], [0, 10, 11, 12], [0, 0, 0, 20], [0, 0, 20, 21]])
+                         [[0] * (HISTORY_LENGTH - len(row)) + row
+                          for row in ([10, 11], [10, 11, 12], [20], [20, 21])])
         self.assertEqual(replay.rewards[:5].tolist(), [14, 0, 0, -4, 1])
         self.assertEqual(replay.valid[:5].tolist(), [True, True, False, True, True])
         self.assertEqual(replay.terminal[:5].tolist(), [False, True, False, False, False])
@@ -66,12 +67,13 @@ class TestDQN(unittest.TestCase):
     def test_replay_wraparound_samples_valid_history_and_next_state(self):
         replay = Replay(10, np.random.default_rng(1))
         for i in range(20):
-            frame = np.full((4, 84, 84), i, np.uint8)
+            frame = np.full((HISTORY_LENGTH, 84, 84), i, np.uint8)
             replay.add(frame, 0, 4, frame + 1, False)
         indices = replay._draw(100)
         self.assertTrue(np.all(indices >= replay.count - replay.size + HISTORY_LENGTH))
         self.assertTrue(np.all(indices < replay.count - 1))
-        np.testing.assert_array_equal(replay._stack(indices)[:, -1, 0, 0], indices)
+        np.testing.assert_array_equal(replay._stack(indices)[:, :, 0, 0],
+                                      indices[:, None] - np.arange(HISTORY_LENGTH - 1, -1, -1))
         np.testing.assert_array_equal(replay._stack(indices + 1)[:, -1, 0, 0], indices + 1)
 
     def test_life_loss_interrupts_action_repeat_only_during_training(self):
@@ -84,21 +86,19 @@ class TestDQN(unittest.TestCase):
             raw.reset.return_value = (rgb(1), {"lives": 5})
             raw.step.side_effect = [
                 (rgb(2), 0, False, False, {"lives": 5}),
-                (rgb(3), 1, False, False, {"lives": 5}),
+                (rgb(3), 1, False, False, {"lives": 4}),
                 (rgb(4), 2, False, False, {"lives": 4}),
-                (rgb(5), 3, False, False, {"lives": 4}),
-                (rgb(6), 4, False, False, {"lives": 4}),
             ]
             env = DQNEnvironment(raw, training=training)
             with patch("dqn.preprocess", side_effect=lambda x: np.full((84, 84), x[0, 0, 0], np.uint8)):
                 state, _ = env.reset(seed=1, random_start=False)
-                self.assertEqual(state[:, 0, 0].tolist(), [0, 0, 0, 2])
+                self.assertEqual(state[:, 0, 0].tolist(), [0] * (HISTORY_LENGTH - 1) + [2])
                 state, reward, done, _, info = env.step(2)
-                self.assertEqual(reward, 3 if training else 10)
-                self.assertEqual(raw.step.call_args_list, [call(0)] + [call(2)] * (2 if training else 4))
+                self.assertEqual(reward, 1 if training else 3)
+                self.assertEqual(raw.step.call_args_list, [call(0)] + [call(2)] * (1 if training else 2))
                 self.assertFalse(done)
                 self.assertEqual(info["lives"], 4)
-                self.assertEqual(state[-1, 0, 0], 4 if training else 6)
+                self.assertEqual(state[-1, 0, 0], 3 if training else 4)
 
     def test_resume_only_uses_noop_and_zeroes_history(self):
         raw = MagicMock()
@@ -110,7 +110,7 @@ class TestDQN(unittest.TestCase):
             state, info = env.resume()
         raw.reset.assert_not_called()
         self.assertEqual(raw.step.call_args_list, [call(0), call(0)])
-        self.assertEqual(state[:, 0, 0].tolist(), [0, 0, 0, 8])
+        self.assertEqual(state[:, 0, 0].tolist(), [0] * (HISTORY_LENGTH - 1) + [8])
         self.assertEqual(info["lives"], 4)
 
     def test_td_target_drops_future_q_for_terminal(self):
@@ -130,7 +130,7 @@ class TestDQN(unittest.TestCase):
         device = device_for("auto")
         with environment(training=True) as env:
             state, info = env.reset(seed=1)
-            self.assertEqual(state.shape, (4, 84, 84))
+            self.assertEqual(state.shape, (HISTORY_LENGTH, 84, 84))
             replay = Replay(100)
             for _ in range(40):
                 nxt, reward, done, timeout, new_info = env.step(1)

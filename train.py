@@ -14,7 +14,7 @@ from torch.utils.tensorboard import SummaryWriter
 
 from config import (
     ADAM_LR, CLEAR_SCORE, BATCH_SIZE, EVAL_INTERVAL, EVAL_SEED, VALIDATION_EPISODES, PROGRESS_INTERVAL,
-    REPLAY_CAPACITY, TARGET_INTERVAL, TRAIN_SEED, TRAIN_STEPS,
+    HISTORY_LENGTH, REPLAY_CAPACITY, TARGET_INTERVAL, TRAIN_SEED, TRAIN_STEPS,
     UPDATE_INTERVAL, VALIDATION_SIZE, WARMUP, TD_CLIP,
 )
 from dqn import (Replay, life_penalty, device_for, environment, epsilon_at,
@@ -200,8 +200,8 @@ def parse_args():
     parser.add_argument("--eval-steps", type=int,
                         help="기존 검증 방식으로 전환할 때 사용할 행동 스텝 수")
     args = parser.parse_args()
-    if args.steps < 1 or args.capacity < BATCH_SIZE + 4 or args.warmup < BATCH_SIZE:
-        parser.error("steps >= 1, capacity >= 36, warmup >= 32")
+    if args.steps < 1 or args.capacity < BATCH_SIZE + HISTORY_LENGTH or args.warmup < BATCH_SIZE:
+        parser.error(f"steps >= 1, capacity >= {BATCH_SIZE + HISTORY_LENGTH}, warmup >= {BATCH_SIZE}")
     if args.eval_interval < 0 or (args.eval_steps is not None and args.eval_steps < 1):
         parser.error("eval-interval >= 0, eval-steps >= 1")
     if not np.isfinite(args.lr) or args.lr <= 0:

@@ -152,7 +152,7 @@ def epsilon_at(previous_steps, warmup):
 
 
 class Replay:
-    """관측 프레임 하나씩 저장하고 4장 상태는 샘플링 때 복원한다."""
+    """관측 프레임 하나씩 저장하고 상태는 샘플링 때 복원한다."""
 
     def __init__(self, size, rng=None):
         self.size = size
