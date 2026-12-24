@@ -88,17 +88,19 @@ class TestDQN(unittest.TestCase):
                 (rgb(2), 0, False, False, {"lives": 5}),
                 (rgb(3), 1, False, False, {"lives": 4}),
                 (rgb(4), 2, False, False, {"lives": 4}),
+                (rgb(5), 3, False, False, {"lives": 4}),
+                (rgb(6), 4, False, False, {"lives": 4}),
             ]
             env = DQNEnvironment(raw, training=training)
             with patch("dqn.preprocess", side_effect=lambda x: np.full((84, 84), x[0, 0, 0], np.uint8)):
                 state, _ = env.reset(seed=1, random_start=False)
                 self.assertEqual(state[:, 0, 0].tolist(), [0] * (HISTORY_LENGTH - 1) + [2])
                 state, reward, done, _, info = env.step(2)
-                self.assertEqual(reward, 1 if training else 3)
-                self.assertEqual(raw.step.call_args_list, [call(0)] + [call(2)] * (1 if training else 2))
+                self.assertEqual(reward, 1 if training else 10)
+                self.assertEqual(raw.step.call_args_list, [call(0)] + [call(2)] * (1 if training else 4))
                 self.assertFalse(done)
                 self.assertEqual(info["lives"], 4)
-                self.assertEqual(state[-1, 0, 0], 3 if training else 4)
+                self.assertEqual(state[-1, 0, 0], 3 if training else 6)
 
     def test_resume_only_uses_noop_and_zeroes_history(self):
         raw = MagicMock()

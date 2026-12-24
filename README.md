@@ -46,7 +46,7 @@ python -c "import torch,platform; print(platform.machine(), torch.__version__, t
 | --- | --- |
 | 입력 | 84 × 84 흑백 프레임 8장 |
 | 프레임 전처리 | 최근 RGB 프레임 2장 max pooling → 휘도 영상 → bilinear resize |
-| Action repeat | 2 raw frames |
+| Action repeat | 4 raw frames |
 | Sticky actions | 0 |
 | 행동 공간 | ALE의 최소 행동 집합 (FIRE 포함) |
 | 시작 조건 | 첫 학습 시작은 NOOP 1회, 이후 학습상 종료/새 게임에서는 NOOP 1회 + 무작위 1~30회 |
@@ -78,7 +78,7 @@ python -c "import torch,platform; print(platform.machine(), torch.__version__, t
 - 평가 평균(`eval_mean`)이 음수여도 이전 최고점보다 높으면 `best.pt`를 갱신합니다. 원점수는 TensorBoard의 `episode/raw_score`, `validation/raw_mean_score`에서 확인합니다.
 - 평가할 때는 중간 생명 손실로 종료하지 않습니다.
 
-공식 실행 스크립트에서 학습 스텝은 관측 처리 횟수이며 terminal 관측도 포함합니다. 행동 하나는 최대 2개의 raw frame을 진행하므로 2억 학습 스텝은 최대 약 4억 raw frames 규모입니다. 논문의 frame 표기와 구분하기 위해 이 저장소에서는 학습 스텝 단위를 사용합니다.
+공식 실행 스크립트에서 학습 스텝은 관측 처리 횟수이며 terminal 관측도 포함합니다. 행동 하나는 최대 4개의 raw frame을 진행하므로 2억 학습 스텝은 약 8억 raw frames 규모입니다. 논문의 frame 표기와 구분하기 위해 이 저장소에서는 학습 스텝 단위를 사용합니다.
 
 ### Replay Buffer와 메모리
 
@@ -162,7 +162,7 @@ python evaluate.py --device mps --weights runs/RUN_ID/best.pt
 python evaluate.py --device mps --weights runs/RUN_ID/best.pt --episodes 1 --render
 ```
 
-모델을 `--render`로 실행하면 `policy=conditional_epsilon_greedy`로 시작합니다. 평소에는 최대 Q값의 행동을 선택합니다(ε=0). 게임 시간으로 2초(120프레임, 60스텝) 동안 득점이 없으면 ε=0.1로 탐색합니다. 벽돌을 깨면 다음 행동부터 ε=0으로 돌아갑니다. 새 게임이나 생명 손실 시 무득점 시간을 초기화하며 재발사 대기는 제외합니다. 최대 Q값이 같은 행동이 여러 개면 그중 하나를 무작위로 선택합니다. 별도 실행하는 화면 없는 AI 평가는 ε=0.05를 유지합니다. AI 렌더링 중 생명을 잃고 게임이 계속되면 0.5초 대기 후 `FIRE`를 한 번 자동으로 선택합니다. 다음 스텝부터 다시 Greedy 정책을 따릅니다. 첫 발사도 자동이며 발판 위치와 점수는 에뮬레이터 상태를 유지합니다. 화면 없는 평가와 학습에는 딜레이가 없습니다.
+모델을 `--render`로 실행하면 `policy=conditional_epsilon_greedy`로 시작합니다. 평소에는 최대 Q값의 행동을 선택합니다(ε=0). 게임 시간으로 2초(120프레임, 30스텝) 동안 득점이 없으면 ε=0.1로 탐색합니다. 벽돌을 깨면 다음 행동부터 ε=0으로 돌아갑니다. 새 게임이나 생명 손실 시 무득점 시간을 초기화하며 재발사 대기는 제외합니다. 최대 Q값이 같은 행동이 여러 개면 그중 하나를 무작위로 선택합니다. 별도 실행하는 화면 없는 AI 평가는 ε=0.05를 유지합니다. AI 렌더링 중 생명을 잃고 게임이 계속되면 0.5초 대기 후 `FIRE`를 한 번 자동으로 선택합니다. 다음 스텝부터 다시 Greedy 정책을 따릅니다. 첫 발사도 자동이며 발판 위치와 점수는 에뮬레이터 상태를 유지합니다. 화면 없는 평가와 학습에는 딜레이가 없습니다.
 
 ### 4.3. 키보드로 직접 플레이
 

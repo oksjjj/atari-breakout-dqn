@@ -1,8 +1,8 @@
-"""Breakout DQN 실험 설정 (관측 8장, 행동 반복 2프레임)."""
+"""Breakout DQN 실험 설정 (관측 8장, 행동 반복 4프레임)."""
 
 SCREEN_SIZE = 84
 HISTORY_LENGTH = 8
-ACTION_REPEAT = 2
+ACTION_REPEAT = 4
 RANDOM_ACTION_REPEAT = 6
 MAX_NOOPS = 30
 DISCOUNT = 0.995
