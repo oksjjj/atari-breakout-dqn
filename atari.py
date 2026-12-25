@@ -43,7 +43,9 @@ class AtariEnvironment:
         self.action_space = env.action_space
         self.training = training
         self.action_repeat = action_repeat
-        self.noop = env.unwrapped.get_action_meanings().index("NOOP")
+        meanings = env.unwrapped.get_action_meanings()
+        self.noop = meanings.index("NOOP")
+        self.fire = meanings.index("FIRE")
         self.rng = np.random.default_rng()
         self.raw = deque(maxlen=2)
         self.history = deque(maxlen=HISTORY_LENGTH)
@@ -69,19 +71,20 @@ class AtariEnvironment:
         self.history.extend(np.zeros((SCREEN_SIZE, SCREEN_SIZE), dtype=np.uint8)
                             for _ in range(HISTORY_LENGTH - 1))
 
-    def _noops(self, random_start):
+    def _serve(self, random_start):
         """평가 시작 시 총 1~30회, 학습 구간은 공개 구현의 초기 관측 1회를 포함한다."""
         self.raw.clear()
         self._new_history()
         count = 1
         if random_start:
             count = int(self.rng.integers(1, MAX_NOOPS + 1)) + int(self.training)
-        for _ in range(count):
-            frame, _, done, timeout, info = self.env.step(self.noop)
+        # 발사까지 환경 초기화로 처리해 PPO와 DQN이 실제로 선택한 행동만 학습한다.
+        for action in [self.noop] * count + [self.fire]:
+            frame, _, done, timeout, info = self.env.step(action)
             self.raw.append(frame.copy())
             self.info = info
             if done or timeout:
-                # NOOP 중 실제 게임이 종료되면 새 게임에서 다시 시작한다.
+                # 발사 준비 중 실제 게임이 종료되면 새 게임에서 다시 시작한다.
                 return self.reset()
         return self._observation(), self.info
 
@@ -89,11 +92,11 @@ class AtariEnvironment:
         if seed is not None:
             self.rng = np.random.default_rng(seed)
         _, self.info = self.env.reset(seed=seed)
-        return self._noops(random_start)
+        return self._serve(random_start)
 
     def resume(self):
         """학습상 terminal이 발생해도 남은 생명과 벽돌은 유지한다."""
-        return self._noops(random_start=True)
+        return self._serve(random_start=True)
 
     def step(self, action):
         reward_sum = 0.0
@@ -103,8 +106,15 @@ class AtariEnvironment:
             self.raw.append(frame.copy())
             reward_sum += reward
             self.info = info
-            # 학습할 때는 생명을 잃은 프레임에서 즉시 반복 행동을 중단한다.
-            if done or timeout or (self.training and info["lives"] < previous_lives):
+            if done or timeout:
+                break
+            if info["lives"] < previous_lives:
+                # 학습은 resume()에서 발사하고, 평가·직접 플레이는 여기서 바로 발사한다.
+                if not self.training and info["lives"] > 0:
+                    frame, reward, done, timeout, info = self.env.step(self.fire)
+                    self.raw.append(frame.copy())
+                    reward_sum += reward
+                    self.info = info
                 break
         return self._observation(), reward_sum, done, timeout, info
 

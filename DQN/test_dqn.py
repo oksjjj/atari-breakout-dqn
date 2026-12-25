@@ -67,7 +67,7 @@ class TestDQN(unittest.TestCase):
                                       indices[:, None] - np.arange(HISTORY_LENGTH - 1, -1, -1))
         np.testing.assert_array_equal(replay._stack(indices + 1)[:, -1, 0, 0], indices + 1)
 
-    def test_life_loss_interrupts_action_repeat_only_during_training(self):
+    def test_auto_fire_at_reset_and_after_life_loss(self):
         def rgb(value):
             return np.full((2, 2, 3), value, np.uint8)
 
@@ -76,6 +76,7 @@ class TestDQN(unittest.TestCase):
             raw.unwrapped.get_action_meanings.return_value = ["NOOP", "FIRE", "RIGHT", "LEFT"]
             raw.reset.return_value = (rgb(1), {"lives": 5})
             raw.step.side_effect = [
+                (rgb(2), 0, False, False, {"lives": 5}),
                 (rgb(2), 0, False, False, {"lives": 5}),
                 (rgb(3), 1, False, False, {"lives": 4}),
                 (rgb(4), 2, False, False, {"lives": 4}),
@@ -87,13 +88,13 @@ class TestDQN(unittest.TestCase):
                 state, _ = env.reset(seed=1, random_start=False)
                 self.assertEqual(state[:, 0, 0].tolist(), [0] * (HISTORY_LENGTH - 1) + [2])
                 state, reward, done, _, info = env.step(2)
-                self.assertEqual(reward, 1 if training else 10)
-                self.assertEqual(raw.step.call_args_list, [call(0)] + [call(2)] * (1 if training else 4))
+                self.assertEqual(reward, 1 if training else 3)
+                self.assertEqual(raw.step.call_args_list, [call(0), call(1), call(2)] + ([] if training else [call(1)]))
                 self.assertFalse(done)
                 self.assertEqual(info["lives"], 4)
-                self.assertEqual(state[-1, 0, 0], 3 if training else 6)
+                self.assertEqual(state[-1, 0, 0], 3 if training else 4)
 
-    def test_resume_only_uses_noop_and_zeroes_history(self):
+    def test_resume_fires_after_noops_and_zeroes_history(self):
         raw = MagicMock()
         raw.unwrapped.get_action_meanings.return_value = ["NOOP", "FIRE", "RIGHT", "LEFT"]
         frame = np.full((2, 2, 3), 8, np.uint8)
@@ -102,7 +103,7 @@ class TestDQN(unittest.TestCase):
         with patch("atari.MAX_NOOPS", 1), patch("atari.preprocess", return_value=np.full((84, 84), 8, np.uint8)):
             state, info = env.resume()
         raw.reset.assert_not_called()
-        self.assertEqual(raw.step.call_args_list, [call(0), call(0)])
+        self.assertEqual(raw.step.call_args_list, [call(0), call(0), call(1)])
         self.assertEqual(state[:, 0, 0].tolist(), [0] * (HISTORY_LENGTH - 1) + [8])
         self.assertEqual(info["lives"], 4)
 

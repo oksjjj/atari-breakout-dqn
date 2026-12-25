@@ -107,6 +107,7 @@ def learn(args, env, run, stop, writer, store, data, first):
         if step % cfg.TARGET_INTERVAL == 0:
             target.load_state_dict(model.state_dict())
         log = ""
+        best_suffix = ""
         if args.eval_interval and step % args.eval_interval == 0 and not stop.requested:
             before = monotonic()
             model.eval()
@@ -124,7 +125,7 @@ def learn(args, env, run, stop, writer, store, data, first):
                     if mean > best_score:
                         best_score = mean
                         save_snapshot(model, run, "best")
-                        log += " best=True"
+                        best_suffix = " best=True"
                 if validation_batch is not None:
                     with torch.no_grad():
                         q, y, max_q = td_values(model, target, validation_batch)
@@ -140,7 +141,7 @@ def learn(args, env, run, stop, writer, store, data, first):
             writer.add_scalar("train/epsilon", epsilon, step)
             writer.add_scalar("replay/fill_percent", fill, step)
             print(f"step={step:,}{log} eps={epsilon:.3f} steps/s={speed:.1f} "
-                  f"replay={used:,}({fill:.1f}%)", flush=True)
+                  f"replay={used:,}({fill:.1f}%){best_suffix}", flush=True)
         if end or step % args.save_interval == 0:
             before = monotonic()
             print(f"saving step={step:,}", flush=True)
