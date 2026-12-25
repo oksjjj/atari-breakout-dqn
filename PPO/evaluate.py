@@ -14,11 +14,17 @@ def main():
     p.add_argument("--weights", required=True)
     p.add_argument("--device", default="auto")
     p.add_argument("--render", action="store_true")
-    p.add_argument("--seed", type=int, default=EVAL_SEED)
+    p.add_argument("--seed", type=int, help="렌더링은 기본 무작위, 그 외에는 고정 시드")
     p.add_argument("--episodes", type=int, default=EVAL_EPISODES)
     args = p.parse_args()
     if args.episodes < 1:
         p.error("--episodes >= 1")
+    if args.seed is None:
+        if args.render:
+            args.seed = int(np.random.default_rng().integers(0, 2**31))
+            print(f"seed={args.seed}", flush=True)
+        else:
+            args.seed = EVAL_SEED
     device = device_for(args.device)
     with environment() as env:
         model = Agent(env.action_space.n)
