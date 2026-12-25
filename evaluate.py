@@ -1,18 +1,14 @@
 import argparse
 from contextlib import contextmanager, nullcontext
 from pathlib import Path
-from time import sleep
+
 
 import numpy as np
 import torch
 
-from config import (ACTION_REPEAT, CLEAR_SCORE, EVAL_EPISODES, EVAL_EPSILON, EVAL_MAX_FRAMES,
-                    EVAL_SEED, LIFE_LOSS_DELAY_SECONDS, RANDOM_ACTION_REPEAT)
-from dqn import life_penalty, device_for, environment, network, select_action
-
-
-RENDER_NO_SCORE_FRAMES = 2 * 60  # 게임 시간 2초 (초당 60프레임)
-RENDER_EXPLORATION_EPSILON = 0.1
+from config import (ACTION_REPEAT, EVAL_EPISODES, EVAL_EPSILON, EVAL_MAX_FRAMES,
+                    EVAL_SEED, RANDOM_ACTION_REPEAT)
+from dqn import device_for, environment, network, select_action
 
 
 class WindowClosed(Exception):
@@ -81,12 +77,12 @@ def game_window(env, human):
 
 def play(model, device, seed, episodes=None, step_budget=None,
          max_frames=EVAL_MAX_FRAMES, render=False, weights=None, human=False,
-         policy_epsilon=EVAL_EPSILON, verbose=True, raw_scores=None, remaining_lives=None):
+         actor=None, verbose=True, raw_scores=None, remaining_lives=None, stop=None):
     """전체 게임 평가. 학습 중 검증은 스텝 예산, 최종 평가는 게임 수로 제한한다."""
     if (episodes is None) == (step_budget is None):
         raise ValueError("episodes 또는 step_budget 중 하나만 지정해야 합니다")
     scores = []
-    repeat = RANDOM_ACTION_REPEAT if model is None and weights is None else ACTION_REPEAT
+    repeat = RANDOM_ACTION_REPEAT if model is None and weights is None and actor is None else ACTION_REPEAT
     if human:
         repeat = 1
     rng = np.random.default_rng(seed)
@@ -99,65 +95,48 @@ def play(model, device, seed, episodes=None, step_budget=None,
             model = network(env.action_space.n)
             model.load_state_dict(torch.load(weights, map_location="cpu", weights_only=True))
             model.to(device).eval()
-        fire = None if human else env.env.unwrapped.get_action_meanings().index("FIRE")
-        render_ai = render and not human and model is not None
         while (episodes is None or len(scores) < episodes) and \
                 (step_budget is None or total_steps < step_budget):
             state, info = env.reset(seed=seed + len(scores),
                                     random_start=episodes is not None or total_steps > 0)
-            score = penalties = 0.0
+            score = 0.0
             steps = 0
-            life_lost = False
-            no_score_frames = 0
             while True:
+                if stop is not None and stop.requested:
+                    return scores
                 if human:
                     action = read_action()
                     if action is None:
                         return scores  # 중단한 게임은 평균에서 제외한다.
-                elif steps == 0 or life_lost:
-                    action = fire
+                elif actor is not None:
+                    action = actor(state)
                 else:
-                    epsilon = policy_epsilon
-                    if render_ai:
-                        epsilon = (RENDER_EXPLORATION_EPSILON
-                                   if no_score_frames >= RENDER_NO_SCORE_FRAMES else 0.0)
-                    action = select_action(model, state, device, epsilon, rng, env.action_space.n)
+                    action = select_action(model, state, device, EVAL_EPSILON, rng, env.action_space.n)
                 state, reward, done, timeout, new_info = env.step(action)
                 score += reward
                 steps += 1
                 total_steps += 1
-                penalties += life_penalty(info["lives"], new_info["lives"])
-                life_lost = new_info["lives"] < info["lives"]
-                if render_ai:
-                    # 득점하거나 생명을 잃으면 탐색을 끝낸다. 재발사 대기는 세지 않는다.
-                    no_score_frames = 0 if reward > 0 or life_lost else no_score_frames + repeat
                 info = new_info
-                if score >= CLEAR_SCORE or done or timeout or (max_frames is not None and steps * repeat >= max_frames):
+                if done or timeout or (max_frames is not None and steps * repeat >= max_frames):
                     if raw_scores is not None:
                         raw_scores.append(score)
                     if remaining_lives is not None:
                         remaining_lives.append(info["lives"])
-                    scores.append(score + penalties)
+                    scores.append(score)
                     if verbose and episodes is not None:
-                        if render or human:
-                            print(f"episode={len(scores)} score={score:g} lives={info['lives']}", flush=True)
-                        else:
-                            print(f"episode={len(scores)} raw={score:g} lives={info['lives']} "
-                                  f"score={scores[-1]:g}", flush=True)
+                        print(f"episode={len(scores)} score={score:g} lives={info['lives']}", flush=True)
                     break
                 if step_budget is not None and total_steps >= step_budget:
                     # 원본의 주기적 평가처럼 예산 종료 시 미완료 게임은 제외한다.
                     break
-                if render and life_lost:
-                    sleep(LIFE_LOSS_DELAY_SECONDS)
     return scores
 
 
 def evaluate(weights, device, episodes, seed, render=False, human=False):
-    """AI는 화면 관찰 시 무득점 시간이 길어지면 탐색하고 일반 평가 시 논문의 ε-greedy 정책을 사용한다."""
+    """화면 표시 여부와 관계없이 동일한 평가 정책을 사용한다."""
     policy = "human" if human else "random"
     if weights is not None and not human:
-        policy = "conditional_epsilon_greedy" if render else "epsilon_greedy"
+        policy = "epsilon_greedy"
     print(f"device={device} policy={policy}", flush=True)
     raw_scores = [] if render or human else None
     remaining_lives = [] if render or human else None

@@ -1,212 +1,184 @@
+"""Nature DQN 학습. python train.py --resume DQN/runs/RUN_ID"""
 import argparse
-import sys
-import traceback
-from contextlib import redirect_stderr, redirect_stdout
 from collections import deque
+from contextlib import closing
 from copy import deepcopy
-from datetime import datetime
-from pathlib import Path
 from time import monotonic
 
 import numpy as np
 import torch
 from torch.utils.tensorboard import SummaryWriter
 
-from config import (
-    ADAM_LR, CLEAR_SCORE, BATCH_SIZE, EVAL_INTERVAL, EVAL_SEED, VALIDATION_EPISODES, PROGRESS_INTERVAL,
-    HISTORY_LENGTH, REPLAY_CAPACITY, TARGET_INTERVAL, TRAIN_SEED, TRAIN_STEPS,
-    UPDATE_INTERVAL, VALIDATION_SIZE, WARMUP, TD_CLIP,
-)
-from dqn import (Replay, life_penalty, device_for, environment, epsilon_at,
+import config as cfg
+from dqn import (CenteredRMSprop, Replay, device_for, environment, epsilon_at,
                  network, select_action, td_values, update)
 from evaluate import play
-
-
-def save_snapshot(model, run, name):
-    tmp = run / f"{name}.tmp"
-    torch.save({k: v.cpu() for k, v in model.state_dict().items()}, tmp)
-    tmp.replace(run / f"{name}.pt")
-
-
-class Tee:
-    """터미널 출력을 유지하면서 실행별 로그 파일에도 기록한다."""
-
-    def __init__(self, stream, log):
-        self.stream = stream
-        self.log = log
-
-    def write(self, text):
-        self.log.write(text)
-        return self.stream.write(text)
-
-    def flush(self):
-        self.log.flush()
-        self.stream.flush()
-
-    def __getattr__(self, name):
-        return getattr(self.stream, name)
+from runtime import Checkpoint, capture, compact, expand, restore, save_snapshot, session
 
 
 def train(args):
-    run = Path("runs") / datetime.now().strftime("%Y%m%d-%H%M%S-%f")
-    run.mkdir(parents=True, exist_ok=True)
-    with (run / "train.log").open("a", encoding="utf-8", buffering=1) as log:
-        with redirect_stdout(Tee(sys.stdout, log)), redirect_stderr(Tee(sys.stderr, log)):
-            try:
-                _train(args, run)
-            except (Exception, KeyboardInterrupt):
-                # 터미널에는 예외를 다시 전달하고 파일에는 종료 원인을 남긴다.
-                traceback.print_exc(file=log)
-                raise
+    with session("DQN", args.resume) as (run, stop):
+        store = Checkpoint(run, "DQN")
+        with closing(store.db), environment(training=True) as env:
+            data = store.load() if args.resume else None
+            if data:
+                target_steps = args.steps
+                vars(args).update(data["settings"])
+                if target_steps is not None:
+                    args.steps = target_steps
+            elif args.steps is None:
+                args.steps = cfg.TRAIN_STEPS
+            first = data["step"] if data else 0
+            if args.steps <= first:
+                raise ValueError(f"--steps는 현재 스텝 {first:,}보다 큰 총 목표값이어야 합니다.")
+            with SummaryWriter(str(run), purge_step=first + 1 if data else None) as writer:
+                learn(args, env, run, stop, writer, store, data, first)
 
 
-def _train(args, run):
+def learn(args, env, run, stop, writer, store, data, first):
     device = device_for(args.device)
     rng = np.random.default_rng(args.seed)
     torch.manual_seed(args.seed)
-    if not args.eval_interval:
-        eval_config = "evaluation=off"
-    elif args.eval_steps is None:
-        eval_config = f"episodes={VALIDATION_EPISODES}"
+    settings = {k: v for k, v in vars(args).items() if k not in ("weights", "resume", "device")}
+    writer.add_text("config", str(settings), first)
+    print(f"device={device} run={run} optimizer=CenteredRMSprop lr={args.lr} "
+          f"capacity={args.capacity:,} eval_steps={args.eval_steps:,} start={first:,}", flush=True)
+    model = network(env.action_space.n)
+    if args.weights:
+        model.load_state_dict(torch.load(args.weights, map_location="cpu", weights_only=True))
+    model.to(device)
+    target = deepcopy(model).eval()
+    optimizer = CenteredRMSprop(model.parameters(), lr=args.lr)
+    replay = Replay(args.capacity, rng)
+    scores = deque(maxlen=100)
+    validation_batch = None
+    if data:
+        model.load_state_dict(data["model"])
+        target.load_state_dict(data["target"])
+        optimizer.load_state_dict(data["optimizer"])
+        store.restore_replay(replay, data, device)
+        if data["validation"] is not None:
+            validation_batch = expand(data["validation"], device)
+        scores.extend(data["scores"])
+        best_score = data["best"]
+        score, length, boundary, game_over = data["episode"]
+        state, info = restore(env, data["env"], args.seed)
+        rng.bit_generator.state = data["rng"]
+        torch.set_rng_state(data["torch_rng"])
+        data.clear()
+        print(f"resumed step={first:,} replay={min(replay.count, replay.size):,}", flush=True)
     else:
-        eval_config = f"eval_steps={args.eval_steps}"
-    print(f"device={device} run={run} optimizer=Adam capacity={args.capacity} {eval_config}", flush=True)
-    with environment(training=True) as env, SummaryWriter(str(run)) as writer:
-        model = network(env.action_space.n)
-        if args.weights:
-            model.load_state_dict(torch.load(args.weights, map_location="cpu", weights_only=True))
-        model.to(device)
-        target = deepcopy(model).eval()
-        optimizer = torch.optim.Adam(model.parameters(), lr=args.lr)
-        replay = Replay(args.capacity, rng)
-        writer.add_text("config", str({**vars(args), "optimizer": "Adam"}))
-        scores = deque(maxlen=100)
         state, info = env.reset(seed=args.seed, random_start=False)
-        fire = env.env.unwrapped.get_action_meanings().index("FIRE")
-        launch = True
         boundary = game_over = False
-        score = length = penalties = 0
-        validation_batch = None
+        score = length = 0
         best_score = -float("inf")
-        start = monotonic()
-        for step in range(1, args.steps + 1):
-            # 원본의 numSteps는 생명 종료 상태도 하나의 관측 스텝으로 계산한다.
-            previous_steps = step - 1
-            epsilon = epsilon_at(previous_steps, args.warmup)
-            if not boundary:
-                action = fire if launch else select_action(model, state, device, epsilon, rng, env.action_space.n)
 
-            if previous_steps == args.warmup + 1:
-                validation_batch = replay.sample(VALIDATION_SIZE, device)
-            if previous_steps > args.warmup and previous_steps % UPDATE_INTERVAL == 0:
-                loss, q = update(model, target, optimizer, replay.sample(BATCH_SIZE, device))
-                if previous_steps % 100 == 0:
-                    writer.add_scalar("train/loss", loss.item(), step)
-                    writer.add_scalar("train/q", q.item(), step)
+    start = monotonic()
+    for step in range(first + 1, args.steps + 1):
+        previous = step - 1
+        epsilon = epsilon_at(previous, args.warmup)
+        if not boundary:
+            action = select_action(model, state, device, epsilon, rng, env.action_space.n)
+        if previous == args.warmup + 1:
+            validation_batch = replay.sample(cfg.VALIDATION_SIZE, device)
+        if previous > args.warmup and previous % cfg.UPDATE_INTERVAL == 0:
+            loss, q = update(model, target, optimizer, replay.sample(cfg.BATCH_SIZE, device))
+            if previous % 100 == 0:
+                writer.add_scalar("train/loss", loss.item(), step)
+                writer.add_scalar("train/q", q.item(), step)
+        if boundary:
+            state, info = env.reset() if game_over else env.resume()
+            boundary = game_over = False
+        else:
+            nxt, reward, done, timeout, after = env.step(action)
+            game_over = done or timeout
+            boundary = game_over or after["lives"] < info["lives"]
+            replay.add(state, action, reward, nxt, boundary)
+            state, info = nxt, after
+            score += reward
+            length += 1
+            if game_over:
+                scores.append(score)
+                writer.add_scalar("episode/score", score, step)
+                writer.add_scalar("episode/mean100", np.mean(scores), step)
+                writer.add_scalar("episode/length", length, step)
+                score = length = 0
 
-            if boundary:
-                # 중간 생명 손실은 학습 이력만 끊고 게임 자체를 다시 시작하지 않는다.
-                state, info = env.reset() if game_over else env.resume()
-                launch = True
-                boundary = game_over = False
-            else:
-                nxt, reward, done, timeout, new_info = env.step(action)
-                launch = False
-                life_lost = new_info["lives"] < info["lives"]
-                score += reward
-                game_over = done or timeout or score >= CLEAR_SCORE
-                penalty = life_penalty(info["lives"], new_info["lives"])
-                penalties += penalty
-                boundary = game_over or life_lost
-                replay.add(state, action, reward, nxt, boundary, penalty=penalty)
-                state, info = nxt, new_info
-                length += 1
-                if game_over:
-                    writer.add_scalar("episode/raw_score", score, step)
-                    score += penalties
-                    scores.append(score)
-                    writer.add_scalar("episode/score", score, step)
-                    writer.add_scalar("episode/mean100", np.mean(scores), step)
-                    writer.add_scalar("episode/length", length, step)
-                    score = length = penalties = 0
-
-            # 평가가 중단되어도 동기화 시점의 가중치는 보존한다.
-            sync = step % TARGET_INTERVAL == 0
-            if sync:
-                target.load_state_dict(model.state_dict())
-            if sync or step == args.steps:
-                save_snapshot(model, run, "latest")
-
-            # 주기적 평가에서는 Replay Buffer와 optimizer를 수정하지 않는다.
-            # 독립 환경으로 학습 중인 게임을 보존하고 동일한 검증 seed를 사용한다.
-            eval_log = ""
-            best_log = ""
-            if args.eval_interval and step % args.eval_interval == 0:
-                raw_scores = []
-                evaluation_start = monotonic()
-                model.eval()
-                try:
-                    if args.eval_steps is None:
-                        results = play(model, device, EVAL_SEED, episodes=VALIDATION_EPISODES,
-                                       policy_epsilon=0.0, verbose=False, raw_scores=raw_scores)
-                    else:
-                        results = play(model, device, EVAL_SEED, step_budget=args.eval_steps,
-                                       max_frames=None, raw_scores=raw_scores)
-                finally:
-                    model.train()
-                start += monotonic() - evaluation_start
+        if step % cfg.TARGET_INTERVAL == 0:
+            target.load_state_dict(model.state_dict())
+        log = ""
+        if args.eval_interval and step % args.eval_interval == 0 and not stop.requested:
+            before = monotonic()
+            model.eval()
+            results = play(model, device, cfg.EVAL_SEED, step_budget=args.eval_steps,
+                           max_frames=None, verbose=False, stop=stop)
+            model.train()
+            start += monotonic() - before
+            if not stop.requested:
                 writer.add_scalar("validation/episodes", len(results), step)
-                eval_log = " eval_mean=N/A"
+                log = " eval_mean=N/A"
                 if results:
-                    writer.add_scalar("validation/raw_mean_score", np.mean(raw_scores), step)
-                    mean_score = float(np.mean(results))
-                    eval_log = f" eval_mean={mean_score:.2f}"
-                    writer.add_scalar("validation/mean_score", mean_score, step)
-                    if mean_score > best_score:
-                        best_score = mean_score
+                    mean = float(np.mean(results))
+                    writer.add_scalar("validation/mean_score", mean, step)
+                    log = f" eval_mean={mean:.2f} episodes={len(results)}"
+                    if mean > best_score:
+                        best_score = mean
                         save_snapshot(model, run, "best")
-                        best_log = " best=True"
-                if args.eval_steps is not None:
-                    eval_log += f" episodes={len(results)}"
+                        log += " best=True"
                 if validation_batch is not None:
                     with torch.no_grad():
                         q, y, max_q = td_values(model, target, validation_batch)
                         writer.add_scalar("validation/mean_q", max_q.mean().item(), step)
-                        writer.add_scalar("validation/td_error", (y - q).abs().clamp_max(TD_CLIP).mean().item(), step)
-            if eval_log or step % PROGRESS_INTERVAL == 0 or step == args.steps:
-                speed = step / max(monotonic() - start, 1e-9)
-                writer.add_scalar("train/steps_per_second", speed, step)
-                writer.add_scalar("train/epsilon", epsilon, step)
-                # count는 순환 저장 이후에도 증가하므로 실제 저장량은 용량으로 제한한다.
-                used = min(replay.count, replay.size)
-                fill = 100 * used / replay.size
-                writer.add_scalar("replay/fill_percent", fill, step)
-                print(f"step={step:,}{eval_log} eps={epsilon:.3f} steps/s={speed:.1f} "
-                      f"replay={used:,}({fill:.1f}%){best_log}", flush=True)
+                        writer.add_scalar("validation/td_error", (y-q).abs().clamp_max(1).mean().item(), step)
 
+        end = stop.requested or step == args.steps
+        if end or log or step % cfg.PROGRESS_INTERVAL == 0:
+            speed = (step-first) / max(monotonic()-start, 1e-9)
+            used = min(replay.count, replay.size)
+            fill = 100 * used / replay.size
+            writer.add_scalar("train/steps_per_second", speed, step)
+            writer.add_scalar("train/epsilon", epsilon, step)
+            writer.add_scalar("replay/fill_percent", fill, step)
+            print(f"step={step:,}{log} eps={epsilon:.3f} steps/s={speed:.1f} "
+                  f"replay={used:,}({fill:.1f}%)", flush=True)
+        if end or step % args.save_interval == 0:
+            before = monotonic()
+            print(f"saving step={step:,}", flush=True)
+            store.save(dict(step=step, settings=settings, model=model.state_dict(),
+                            target=target.state_dict(), optimizer=optimizer.state_dict(),
+                            best=best_score, scores=list(scores), rng=rng.bit_generator.state,
+                            episode=(score, length, boundary, game_over), env=capture(env),
+                            validation=compact(validation_batch)), replay)
+            save_snapshot(model, run, "latest")
+            writer.flush()
+            start += monotonic() - before
+            print(f"saved step={step:,} resume={run}", flush=True)
+            if stop.requested:
+                break
 
 
 def parse_args():
-    parser = argparse.ArgumentParser()
-    parser.add_argument("--device", choices=["auto", "cpu", "mps", "cuda"], default="auto")
-    parser.add_argument("--steps", type=int, default=TRAIN_STEPS)
-    parser.add_argument("--capacity", type=int, default=REPLAY_CAPACITY)
-    parser.add_argument("--warmup", type=int, default=WARMUP)
-    parser.add_argument("--seed", type=int, default=TRAIN_SEED)
-    parser.add_argument("--weights")
-    parser.add_argument("--lr", type=float, default=ADAM_LR, help="Adam 학습률")
-    parser.add_argument("--eval-interval", type=int, default=EVAL_INTERVAL,
-                        help="학습 중 검증 주기 (0: 검증 생략)")
-    parser.add_argument("--eval-steps", type=int,
-                        help="기존 검증 방식으로 전환할 때 사용할 행동 스텝 수")
-    args = parser.parse_args()
-    if args.steps < 1 or args.capacity < BATCH_SIZE + HISTORY_LENGTH or args.warmup < BATCH_SIZE:
-        parser.error(f"steps >= 1, capacity >= {BATCH_SIZE + HISTORY_LENGTH}, warmup >= {BATCH_SIZE}")
-    if args.eval_interval < 0 or (args.eval_steps is not None and args.eval_steps < 1):
-        parser.error("eval-interval >= 0, eval-steps >= 1")
-    if not np.isfinite(args.lr) or args.lr <= 0:
-        parser.error("--lr은 양의 유한한 값이어야 합니다")
-    return args
+    p = argparse.ArgumentParser(description=__doc__)
+    p.add_argument("--device", choices=["auto", "cpu", "mps", "cuda"], default="auto")
+    p.add_argument("--steps", type=int, help="누적 목표 스텝")
+    p.add_argument("--capacity", type=int, default=cfg.REPLAY_CAPACITY)
+    p.add_argument("--warmup", type=int, default=cfg.WARMUP)
+    p.add_argument("--seed", type=int, default=cfg.TRAIN_SEED)
+    mode = p.add_mutually_exclusive_group()
+    mode.add_argument("--weights", help="가중치만 사용해 새 실행 시작")
+    mode.add_argument("--resume", help="기존 실행 폴더. 장치와 총 목표 외에는 저장된 설정 사용")
+    p.add_argument("--lr", type=float, default=cfg.RMSPROP_LR)
+    p.add_argument("--save-interval", type=int, default=cfg.SAVE_INTERVAL)
+    p.add_argument("--eval-interval", type=int, default=cfg.EVAL_INTERVAL)
+    p.add_argument("--eval-steps", type=int, default=cfg.EVAL_STEPS)
+    a = p.parse_args()
+    if a.capacity < cfg.BATCH_SIZE + cfg.HISTORY_LENGTH or a.warmup < cfg.BATCH_SIZE:
+        p.error("capacity >= 36, warmup >= 32")
+    if a.save_interval < 1 or a.eval_interval < 0 or a.eval_steps < 1:
+        p.error("save-interval >= 1, eval-interval >= 0, eval-steps >= 1")
+    if not np.isfinite(a.lr) or a.lr <= 0 or (a.steps is not None and a.steps < 1):
+        p.error("학습률과 목표 스텝은 양수여야 합니다.")
+    return a
 
 
 if __name__ == "__main__":

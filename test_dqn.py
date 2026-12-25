@@ -4,34 +4,25 @@ from unittest.mock import MagicMock, call, patch
 import numpy as np
 import torch
 
-from config import ADAM_LR, DISCOUNT, EPSILON_DECAY_STEPS, HISTORY_LENGTH, WARMUP
-from dqn import (DQNEnvironment, Replay, life_penalty, device_for, environment, epsilon_at,
+from config import RMSPROP_LR, DISCOUNT, EPSILON_DECAY_STEPS, HISTORY_LENGTH, WARMUP
+from dqn import (DQNEnvironment, Replay, CenteredRMSprop, device_for, environment, epsilon_at,
                  network, td_values, update)
 
 
 class TestDQN(unittest.TestCase):
-    def test_life_penalty(self):
-        self.assertEqual(life_penalty(5, 5), 0)
-        self.assertEqual(life_penalty(1, 0), -50)
-        self.assertEqual(life_penalty(5, 3), -100)
-        replay = Replay(10)
-        frame = np.zeros((HISTORY_LENGTH, 84, 84), np.uint8)
-        replay.add(frame, 0, 7, frame, True, penalty=life_penalty(5, 4))
-        self.assertEqual(replay.rewards[0], -43)
-
     @patch("evaluate.environment")
-    def test_auto_fire_and_score(self, environment):
+    def test_policy_selects_action_and_raw_score(self, environment):
         from evaluate import play
         env = environment.return_value.__enter__.return_value
         env.env.unwrapped.get_action_meanings.return_value = ["NOOP", "FIRE"]
         env.reset.return_value = (None, {"lives": 5})
         env.step.side_effect = [(None, 432, False, False, {"lives": 4}),
-                                (None, 432, False, False, {"lives": 4})]
+                                (None, 432, True, False, {"lives": 4})]
         raw = []
-        scores = play(None, "cpu", 1, episodes=1, raw_scores=raw, verbose=False)
-        self.assertEqual(env.step.call_args_list, [call(1), call(1)])
+        scores = play(None, "cpu", 1, episodes=1, raw_scores=raw, verbose=False, actor=lambda state: 2)
+        self.assertEqual(env.step.call_args_list, [call(2), call(2)])
         self.assertEqual(raw, [864])
-        self.assertEqual(scores, [814])
+        self.assertEqual(scores, [864])
 
     def test_device(self):
         for cuda, mps, expected in [(True, True, "cuda"), (False, True, "mps"),
@@ -49,7 +40,7 @@ class TestDQN(unittest.TestCase):
         self.assertAlmostEqual(epsilon_at(WARMUP + EPSILON_DECAY_STEPS // 2, WARMUP), 0.55)
         self.assertAlmostEqual(epsilon_at(WARMUP + EPSILON_DECAY_STEPS, WARMUP), 0.1)
 
-    def test_replay_zero_pads_and_preserves_rewards_without_crossing_lives(self):
+    def test_replay_zero_pads_and_clips_rewards_without_crossing_lives(self):
         def frame(value):
             return np.full((HISTORY_LENGTH, 84, 84), value, np.uint8)
         replay = Replay(20)
@@ -60,7 +51,7 @@ class TestDQN(unittest.TestCase):
         self.assertEqual(replay._stack(np.array([1, 2, 3, 4]))[:, :, 0, 0].tolist(),
                          [[0] * (HISTORY_LENGTH - len(row)) + row
                           for row in ([10, 11], [10, 11, 12], [20], [20, 21])])
-        self.assertEqual(replay.rewards[:5].tolist(), [14, 0, 0, -4, 1])
+        self.assertEqual(replay.rewards[:5].tolist(), [1, 0, 0, -1, 1])
         self.assertEqual(replay.valid[:5].tolist(), [True, True, False, True, True])
         self.assertEqual(replay.terminal[:5].tolist(), [False, True, False, False, False])
 
@@ -147,7 +138,7 @@ class TestDQN(unittest.TestCase):
             model = network(env.action_space.n).to(device)
             target = network(env.action_space.n).to(device)
             before = model[-1].bias.detach().clone()
-            loss, _ = update(model, target, torch.optim.Adam(model.parameters(), lr=ADAM_LR),
+            loss, _ = update(model, target, CenteredRMSprop(model.parameters(), lr=RMSPROP_LR),
                              replay.sample(32, device))
             self.assertTrue(torch.isfinite(loss).item())
             self.assertFalse(torch.equal(before, model[-1].bias))

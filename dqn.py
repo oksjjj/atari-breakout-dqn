@@ -9,13 +9,31 @@ from torch import nn
 
 from config import (
     ACTION_REPEAT, DISCOUNT, EPSILON_DECAY_STEPS, EPSILON_END,
-    HISTORY_LENGTH, LIFE_LOSS_PENALTY, MAX_NOOPS, REPLAY_BUFFER_SIZE, SCREEN_SIZE, TD_CLIP,
+    HISTORY_LENGTH, MAX_NOOPS, REPLAY_BUFFER_SIZE, SCREEN_SIZE, TD_CLIP,
 )
 
 
-def life_penalty(before, after):
-    """실제 감소한 생명에만 감점을 적용한다."""
-    return LIFE_LOSS_PENALTY * max(0, int(before) - int(after))
+class CenteredRMSprop(torch.optim.Optimizer):
+    """공개 DQN 코드처럼 분산에 0.01을 더한 뒤 제곱근을 취한다."""
+
+    def __init__(self, params, lr):
+        super().__init__(params, dict(lr=lr))
+
+    @torch.no_grad()
+    def step(self):
+        for group in self.param_groups:
+            for p in group["params"]:
+                if p.grad is None:
+                    continue
+                state = self.state[p]
+                if not state:
+                    state["mean"] = torch.zeros_like(p)
+                    state["square"] = torch.zeros_like(p)
+                mean, square = state["mean"], state["square"]
+                mean.mul_(0.95).add_(p.grad, alpha=0.05)
+                square.mul_(0.95).addcmul_(p.grad, p.grad, value=0.05)
+                denom = (square - mean.square()).clamp_min_(0).add_(0.01).sqrt_()
+                p.addcdiv_(p.grad, denom, value=-group["lr"])
 
 
 def device_for(name):
@@ -70,10 +88,12 @@ class DQNEnvironment:
                             for _ in range(HISTORY_LENGTH - 1))
 
     def _noops(self, random_start):
-        """원본의 새 구간 NOOP 1회와 추가 1~30회 무작위 시작을 재현한다."""
+        """평가 시작 시 총 1~30회, 학습 구간은 공개 구현의 초기 관측 1회를 포함한다."""
         self.raw.clear()
         self._new_history()
-        count = 1 + (int(self.rng.integers(1, MAX_NOOPS + 1)) if random_start else 0)
+        count = 1
+        if random_start:
+            count = int(self.rng.integers(1, MAX_NOOPS + 1)) + int(self.training)
         for _ in range(count):
             frame, _, done, timeout, info = self.env.step(self.noop)
             self.raw.append(frame.copy())
@@ -179,9 +199,9 @@ class Replay:
         self.valid[i] = valid
         self.count += 1
 
-    def add(self, state, action, reward, nxt, terminated, truncated=False, *, penalty=0.0):
+    def add(self, state, action, reward, nxt, terminated, truncated=False):
         terminal = terminated or truncated
-        self._store(state[-1], action, reward + penalty, terminal, True)
+        self._store(state[-1], action, np.clip(reward, -1, 1), terminal, True)
         if terminal:
             # 마지막 행동의 다음 상태를 남기되 그 상태는 학습 행동 후보에서 제외한다.
             self._store(nxt[-1], 0, 0, False, False)

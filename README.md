@@ -1,8 +1,6 @@
-# Atari Breakout DQN
+# Atari Breakout · DQN과 PPO
 
-Mnih et al., [Human-level control through deep reinforcement learning (Nature, 2015)](https://doi.org/10.1038/nature14236)과 [공식 DQN 3.0 구현](https://github.com/google-deepmind/dqn)을 참고하여 PyTorch로 재구현한 Breakout DQN입니다. 사용자의 요청에 따라 optimizer는 Adam을 사용합니다. 게임 파일과 학습 결과는 저장소에 포함하지 않습니다.
-
-공식 소스 실행 설정을 기준으로 학습 구조와 실험 조건을 맞추되, 최신 ALE/Gymnasium, OpenCV, PyTorch, Adam을 사용하므로 원본 Lua/Torch7/Xitari와 수치적으로 동일한 결과를 보장하지는 않습니다.
+저장소 루트에서 모든 명령을 실행합니다. 학습 결과는 알고리즘별로 분리됩니다. 두 모델은 같은 Atari 전처리를 사용하며 가중치 형식은 서로 다릅니다.
 
 ## 1. 설치
 
@@ -38,164 +36,89 @@ python -m unittest -v
 python -c "import torch,platform; print(platform.machine(), torch.__version__, torch.version.cuda, torch.cuda.is_available(), torch.backends.mps.is_available())"
 ```
 
-## 2. 학습 및 평가 조건
+## 2. 학습 시작과 중단
 
-설정값은 `config.py`에서 관리합니다. 논문의 실험 방법과 저자가 공개한 `run_cpu`, `run_gpu`, `NeuralQLearner.lua`, `TransitionTable.lua`의 동작을 기준으로 작성했습니다.
-
-| 항목 | 기본 설정 |
-| --- | --- |
-| 입력 | 84 × 84 흑백 프레임 8장 |
-| 프레임 전처리 | 최근 RGB 프레임 2장 max pooling → 휘도 영상 → bilinear resize |
-| Action repeat | 4 raw frames |
-| Sticky actions | 0 |
-| 행동 공간 | ALE의 최소 행동 집합 (FIRE 포함) |
-| 시작 조건 | 첫 학습 시작은 NOOP 1회, 이후 학습상 종료/새 게임에서는 NOOP 1회 + 무작위 1~30회 |
-| 학습상 terminal | 생명 손실 또는 실제 게임 종료 |
-| 평가상 종료 | 전체 게임 종료 또는 평가 시간 제한 |
-| 학습 보상 | 게임 원점수에서 생명 1개 손실당 50점 차감 |
-| Discount factor | 0.995 |
-| TD error clipping | [-1, 1] (Huber loss, beta=1) |
-| Replay Buffer | 관측 프레임 2,000,000개 |
-| Replay 샘플 버퍼 / Mini-batch | 512 / 32 |
-| Warmup | 100,000스텝 |
-| Epsilon | 1 → 0.1 (warmup 이후 2,000,000스텝 동안 선형 감소) |
-| 학습 업데이트 | 8스텝마다 1회 |
-| Target network 갱신 | 20,000스텝마다 |
-| Optimizer | Adam (논문 원본은 centered RMSProp) |
-| Adam learning rate | 0.0001 |
-| 학습 길이 | 200,000,000스텝 |
-| 학습 중 검증 | 20,000스텝마다 30게임 평균, ε=0 |
-| 모델 저장 | latest.pt는 20,000스텝마다 및 정상 종료 시, best.pt는 검증 최고점 갱신 시 |
-| 학습 seed | 1 |
-| 최종 평가 | ε=0.05, 30게임, 게임당 최대 18,000 raw frames (약 5분) |
-
-### 학습상 종료와 실제 게임 종료의 차이
-
-- 중간에 생명을 잃으면 해당 전이의 TD 목표에 미래 Q값을 더하지 않습니다.
-- 남은 생명으로 계속 플레이합니다. 점수와 벽돌을 초기화하지 않고, 다음 학습 상태에서는 이전 생명의 프레임 이력만 0으로 초기화합니다.
-- 학습 및 AI 평가에서는 게임 시작과 생명 손실 후 첫 행동으로 FIRE를 실행합니다. 직접 플레이는 스페이스바로 발사합니다.
-- 원점수 864점에서 별도 보너스 없이 종료합니다. 학습과 평가 모두 한 스텝에서 얻은 점수를 그대로 사용하고, 잃은 생명마다 `LIFE_LOSS_PENALTY`(기본 −50)를 더합니다. 예를 들어 7점을 얻으며 생명 1개를 잃으면 학습 보상은 −43입니다.
-- 평가 평균(`eval_mean`)이 음수여도 이전 최고점보다 높으면 `best.pt`를 갱신합니다. 원점수는 TensorBoard의 `episode/raw_score`, `validation/raw_mean_score`에서 확인합니다.
-- 평가할 때는 중간 생명 손실로 종료하지 않습니다.
-
-공식 실행 스크립트에서 학습 스텝은 관측 처리 횟수이며 terminal 관측도 포함합니다. 행동 하나는 최대 4개의 raw frame을 진행하므로 2억 학습 스텝은 약 8억 raw frames 규모입니다. 논문의 frame 표기와 구분하기 위해 이 저장소에서는 학습 스텝 단위를 사용합니다.
-
-### Replay Buffer와 메모리
-
-원본처럼 한 관측 프레임을 uint8로 한 번만 저장하고, 샘플링 시 연속된 8장씩 복원합니다. 다음 관측도 다음 슬롯에서 읽으므로 같은 프레임을 현재/다음 상태 배열에 두 번 저장하지 않습니다. terminal 관측은 도착 화면 복원에만 사용합니다.
-
-200만 프레임의 영상 배열은 약 14.11 GB (13.14 GiB)이며 행동, 보상, 샘플 버퍼, 모델 등은 추가 메모리를 사용합니다. Replay Buffer는 CPU 메모리에 두고 샘플만 학습 장치로 전송합니다. Apple Silicon에서는 CPU와 MPS가 통합 메모리를 공유하므로 다른 앱의 메모리도 고려해야 합니다.
-
-큰 버퍼는 보다 다양한 과거 경험을 재사용할 수 있지만 무조건 더 우수한 것은 아닙니다. 기본값은 200만 개이며, 메모리나 실험 목적에 따라 `--capacity 500000` 등으로 조절합니다.
-
-## 3. 학습 (Train)
-
-### 3.1. 학습 전 무작위 플레이 관찰 (선택)
-
-```bash
-python evaluate.py --device mps --episodes 1 --render
-```
-
-가중치를 지정하지 않으면 논문의 무작위 기준 정책처럼 raw frame 6개마다 무작위 행동을 선택합니다. 화면 없는 서버에서는 `--render`를 생략합니다.
-
-### 3.2. 짧은 동작 점검 (선택)
-
-```bash
-python train.py --device mps --steps 200 --warmup 64 --capacity 100 --eval-interval 0
-```
-
-이 명령은 학습 코드와 저장 기능만 빠르게 검증합니다. 본 학습의 설정과는 다른 작은 실험이며 논문 성능을 판단할 수 없습니다.
-
-### 3.3. 본 학습
+아래 명령 중 하나를 선택합니다. 실행마다 새 폴더를 만들고 첫 로그에 경로를 출력합니다.
 
 ```bash
 python train.py --device mps
+python -m PPO.train --device mps
 ```
 
-별도의 옵션 없이 실행하면 2억 스텝, Adam, Replay Buffer 200만 개로 학습합니다. CUDA 서버의 경우 `--device cuda`를 사용합니다.
+중단하려면 **Ctrl+C를 한 번 누르고** `saved step=... resume=...`가 출력된 뒤 종료될 때까지 기다립니다. DQN은 현재 스텝, PPO는 현재 롤아웃과 최적화를 마치고 저장합니다. 검증 중 중단하면 해당 검증의 일부 결과로 최고 기록을 갱신하지 않습니다.
 
-워밍업을 포함해 2만 스텝마다 타깃 네트워크를 동기화하고 latest.pt를 먼저 저장합니다. 별도 환경에서 ε=0으로 30게임을 평가한 뒤 평균 점수가 이전 최고 기록보다 높을 때만 best.pt를 갱신합니다. 워밍업 동안에는 가중치가 변하지 않아 점수가 반복될 수 있습니다. --eval-interval 0으로 검증을 끌 수 있고 --eval-steps를 지정하면 기존 행동 스텝 기준 검증(ε=0.05)을 사용합니다.
+| 파일 | DQN/runs/RUN_ID 또는 PPO/runs/RUN_ID 안의 내용 |
+|---|---|
+| resume.sqlite | 이어서 학습할 때 필요한 상태. 한 실행에서 같은 파일을 갱신 |
+| latest.pt | 마지막 저장 시점의 평가용 가중치 |
+| best.pt | 완료된 검증의 최고 평균 점수 가중치. 첫 유효 검증 후 생성 |
+| train.log | 터미널 로그. 재개할 때 이어 쓰기 |
+| events.out.tfevents.* | TensorBoard 지표. 재개 시 같은 폴더에 이벤트 파일 추가 |
 
-```text
-runs/RUN_ID/
-├── train.log
-├── latest.pt
-├── best.pt
-└── TensorBoard 로그 파일
-```
+### 이어서 학습
 
-- `latest.pt`: 마지막으로 저장한 가중치.
-- `train.log`에 학습 진행 상황과 평가 점수를 기록합니다.
-- `best.pt`: 주기적 검증의 완료 게임 평균 점수가 가장 높은 시점의 가중치. 완료된 검증 게임이 있어야 생성됩니다.
-
-### 3.4. 저장된 가중치에서 새로운 학습 시작 (선택)
+`RUN_ID`를 로그에 표시된 실제 실행 폴더명으로 바꿉니다. 같은 폴더에 두 학습 프로세스를 동시에 실행하지 마세요.
 
 ```bash
-python train.py --device mps --weights runs/RUN_ID/latest.pt
+python train.py --device mps --resume DQN/runs/RUN_ID
+python -m PPO.train --device mps --resume PPO/runs/RUN_ID
 ```
 
-8채널 모델의 가중치만 불러옵니다. Adam 상태, Replay Buffer, 탐색률, 스텝 및 검증 기록은 초기화됩니다. 원본 실험 조건과 비교하려면 이전 버전의 가중치를 사용하지 않고 처음부터 학습합니다.
-
-### 3.5. 학습 모니터링
+- DQN은 온라인·타깃 네트워크, centered RMSProp, 리플레이 배열과 순환 위치, 샘플 캐시, 검증 배치, 게임 진행 상태, 난수 상태, 누적 스텝, 최고 점수를 복원합니다. 탐색률은 복원한 스텝에서 계산합니다.
+- DQN은 125,000스텝마다 자동 저장합니다. 1,024개 슬롯 단위로 변경된 블록을 압축합니다. 한 트랜잭션에서 모델 상태와 함께 갱신합니다. 전체 100만 프레임의 메모리 크기는 약 7.06 GB이며 디스크 사용량은 압축률과 임시 저널에 따라 달라집니다. `--save-interval`로 새 실행의 주기를 지정합니다.
+- PPO는 최신 정책으로 모은 데이터를 사용하고 업데이트 후 비웁니다. 리플레이 버퍼가 필요 없습니다. 정책·가치 신경망, Adam, 각 환경의 상태, 난수, 스텝과 기록을 롤아웃 경계에서 저장합니다. 자동 저장은 125,000스텝 경계를 넘긴 직후와 평가 후에 이뤄집니다.
+- 강제 종료 시 마지막으로 저장이 완료된 상태까지만 복구합니다. 첫 저장 전에는 복원할 수 없습니다. 실행 폴더를 옮길 때는 정상 종료 후 폴더 전체를 복사하세요. 같은 코드 버전과 ALE 버전을 권장합니다. 다른 장치에서 동일한 수치 결과를 보장하지 않습니다.
+- DQN의 `--steps`는 누적 목표를 지정합니다. PPO 재개 시 기존 목표와 학습 일정을 유지합니다. `--weights`는 DQN 가중치로 새 학습을 시작할 때만 사용합니다. 이전 8채널 가중치는 현재 4채널 모델과 호환되지 않습니다.
 
 ```bash
-tensorboard --logdir runs
+tensorboard --logdir_spec DQN:DQN/runs,PPO:PPO/runs
 ```
 
-[TensorBoard](http://localhost:6006)에서 게임 점수, 최근 100게임 평균, 손실, Q값, epsilon, 학습 속도를 확인합니다. 학습 중 별도의 검증 점수는 `validation/mean_score`에 기록합니다. 탐색하는 학습 중 점수와 검증 점수는 분리해서 해석합니다.
+## 3. Nature DQN
 
-## 4. 최종 평가 (Evaluate)
+[Mnih 외, 2015](https://doi.org/10.1038/nature14236)와 [공개 DQN 3.0 실행 설정](https://github.com/google-deepmind/dqn/blob/master/run_cpu), [학습 코드](https://github.com/google-deepmind/dqn/blob/master/dqn/NeuralQLearner.lua)를 기준으로 구현했습니다.
 
-### 4.1. 논문 조건으로 평가
+| 설정 | 기본값 |
+|---|---|
+| 입력 | 최근 RGB 2장 최대값 처리 후 흑백 84 × 84 관측 4장 |
+| 행동 | 4프레임 반복, 강제 FIRE 없음 |
+| 학습 | 5천만 관측 스텝, 워밍업 5만, 4스텝마다 32개 학습 |
+| 리플레이 | 100만 프레임, 균등 추출 |
+| 보상 | 학습 시 −1~1로 제한. 생명 손실은 학습상 종료, 별도 감점 없음 |
+| 할인율과 타깃 | 0.99, 10,000스텝마다 동기화 |
+| 최적화 | centered RMSProp, 학습률 0.00025, 평균 감쇠 0.95, 제곱근 안에 0.01 추가 |
+| 탐색 | 워밍업 이후 100만 스텝 동안 ε을 1에서 0.1로 선형 감소 후 유지 |
+| 학습 중 검증 | 25만 스텝마다 12만 5천 행동 스텝, ε=0.05, 완료 게임 원점수 평균 |
+| 최종 평가 | 30게임, ε=0.05, 무작위 NOOP 시작, 게임당 최대 18,000프레임 |
+
+학습 스텝은 공개 코드의 관측 처리 단위로 생명 경계도 포함합니다. 평가 중에는 학습 환경을 보존합니다. 강제 발사, 무득점 시 정책 전환, 생명 손실 감점과 별도 클리어 판정을 제거했습니다. PyTorch와 최신 ALE, OpenCV를 사용하므로 원본 Torch7 실행과 동일한 점수를 보장하지 않습니다.
+
+## 4. PPO
+
+[Schulman 외, 2017](https://arxiv.org/abs/1707.06347)의 Atari 설정을 참고한 PPO-Clip입니다. 기본 1천만 행동 스텝, 환경 8개에서 각 128스텝을 모읍니다. 한 프로세스에서 환경을 순차 진행하고 신경망에 묶어서 입력합니다.
+
+- GAE λ=0.95, 할인율 0.99, 미니배치 32, 3 epoch, 가치 손실 계수 0.5, 엔트로피 계수 0.01
+- Adam 학습률 0.00025와 clip 범위 0.1을 선형 감소시킵니다.
+- 검증은 25만 스텝 경계를 넘은 롤아웃 종료 시 정책 분포에서 행동을 추출해 30게임의 원점수 평균을 사용합니다. DQN 학습 중 검증과 예산이 다르므로 비교에는 최종 평가를 사용하세요.
+
+## 5. 평가와 직접 플레이
 
 ```bash
-python evaluate.py --device mps --weights runs/RUN_ID/best.pt
+python evaluate.py --weights DQN/runs/RUN_ID/best.pt --device mps --episodes 30 --seed 1000
+python -m PPO.evaluate --weights PPO/runs/RUN_ID/best.pt --device mps --episodes 30 --seed 1000
+python evaluate.py --weights DQN/runs/RUN_ID/latest.pt --render --episodes 1
+python -m PPO.evaluate --weights PPO/runs/RUN_ID/latest.pt --render --episodes 1
+python evaluate.py --human --episodes 1
 ```
 
-기본 30게임, ε=0.05, 게임당 최대 18,000 raw frames로 평가합니다. 전체 게임 점수는 원점수에서 생명 손실 페널티를 차감하며 보상 클리핑을 적용하지 않습니다. 각 게임은 무작위 NOOP 시작을 사용합니다.
+화면에서 Esc로 종료합니다. 직접 플레이는 좌우 방향키와 스페이스바를 사용합니다. 평가 원점수는 생명 손실 감점 없이 집계합니다.
 
-학습 중에도 저장이 완료된 가중치를 평가할 수 있습니다. 마지막 가중치를 확인하려면 `latest.pt`를 사용하세요.
-
-### 4.2. 실제 플레이 관찰
+## 6. 작은 CPU 실행으로 확인하기
 
 ```bash
-python evaluate.py --device mps --weights runs/RUN_ID/best.pt --episodes 1 --render
+python train.py --device cpu --capacity 100 --warmup 32 --steps 100 --eval-interval 0
+python train.py --device cpu --resume DQN/runs/RUN_ID --steps 200
+python -m PPO.train --device cpu --steps 64 --envs 2 --horizon 16 --eval-interval 0
 ```
 
-모델을 `--render`로 실행하면 `policy=conditional_epsilon_greedy`로 시작합니다. 평소에는 최대 Q값의 행동을 선택합니다(ε=0). 게임 시간으로 2초(120프레임, 30스텝) 동안 득점이 없으면 ε=0.1로 탐색합니다. 벽돌을 깨면 다음 행동부터 ε=0으로 돌아갑니다. 새 게임이나 생명 손실 시 무득점 시간을 초기화하며 재발사 대기는 제외합니다. 최대 Q값이 같은 행동이 여러 개면 그중 하나를 무작위로 선택합니다. 별도 실행하는 화면 없는 AI 평가는 ε=0.05를 유지합니다. AI 렌더링 중 생명을 잃고 게임이 계속되면 0.5초 대기 후 `FIRE`를 한 번 자동으로 선택합니다. 다음 스텝부터 다시 Greedy 정책을 따릅니다. 첫 발사도 자동이며 발판 위치와 점수는 에뮬레이터 상태를 유지합니다. 화면 없는 평가와 학습에는 딜레이가 없습니다.
-
-### 4.3. 키보드로 직접 플레이
-
-기존 가상환경에서는 `python -m pip install pygame-ce`를 한 번 실행하세요.
-
-```bash
-python evaluate.py --human --episodes 3
-```
-
-게임 창이 자동으로 열립니다. 좌우 방향키로 이동하고 스페이스바로 첫 공과 생명을 잃은 뒤의 공을 발사합니다. 한 게임은 모든 생명을 잃거나 18,000프레임에 도달하면 끝납니다. Esc 또는 창 닫기로 종료하면 완료한 게임만 평균에 포함합니다. 완료한 게임이 없으면 평균을 출력하지 않습니다.
-
-모델 없이 CPU에서 실행하며 `--weights`와 함께 사용할 수 없습니다. 매 실행마다 새 시드를 사용하며 `--seed`로 지정할 수 있습니다. 다음은 출력 예시입니다.
-
-```text
-device=cpu policy=human
-episode=1 score=10
-episode=2 score=20
-episode=3 score=15
-mean=15.00
-```
-
-## 5. 코드 읽는 순서
-
-1. `config.py`에서 기본 실험 설정을 확인합니다.
-2. `train.py`의 `train`을 처음부터 읽으면서 환경 생성, 가중치 초기화, ε-greedy 행동 선택, 전이 저장, TD 학습, 검증 및 가중치 저장 순서를 확인합니다.
-3. `train.py`에서 호출하는 `dqn.py`의 `environment`, `DQNEnvironment`, `network`, `Replay`, `td_values`, `update`는 해당 호출 지점에서 참조합니다.
-4. `evaluate.py`의 `evaluate`와 `play`에서 논문의 전체 게임 평가 조건과 가중치 사용 방식을 확인합니다.
-
-## 6. 논문 원본과 다른 부분
-
-- 원본은 Lua/Torch7/Xitari로 실행됐고, 본 프로젝트는 PyTorch/Gymnasium/ALE를 사용합니다. 같은 계산을 의도하더라도 resize 구현, 에뮬레이터 버전, 가중치 초기화, 난수와 장치별 수치 계산에는 차이가 있습니다.
-- 사용자의 요청에 따라 centered RMSProp 대신 Adam(학습률 0.0001)을 사용합니다. Adam이 Breakout에서 반드시 더 높은 점수를 내는 것은 아니며 실제 비교 실험 전까지 우열을 단정할 수 없습니다.
-- 공식 구현과 달리 학습 중 검증은 독립 환경에서 실행하여 학습 게임을 중단하지 않고, 동일한 검증 seed를 사용합니다. Replay 순환 저장에서는 덮어쓴 프레임을 참조하는 샘플을 제외합니다.
-- 모델 가중치 저장 형식, TensorBoard 기록, MPS 및 CUDA 장치 지원, 화면 관찰 시 0.5초 딜레이는 현재 프로젝트의 기능입니다.
-
-참고: [논문 DOI](https://doi.org/10.1038/nature14236), [공식 DQN 코드](https://github.com/google-deepmind/dqn), [공식 Atari 환경 래퍼](https://github.com/google-deepmind/alewrap).
+짧은 테스트에서는 검증을 생략하므로 best.pt가 생성되지 않습니다.
