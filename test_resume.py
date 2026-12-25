@@ -8,10 +8,10 @@ from unittest.mock import patch
 import numpy as np
 import torch
 
-import train
+from DQN import train
 from PPO import train as ppo
 from PPO.agent import gae
-from dqn import Replay
+from DQN.dqn import Replay
 from runtime import Checkpoint, Stop
 
 

@@ -1,16 +1,9 @@
-from collections import deque
-
-import ale_py
-import cv2
-import gymnasium as gym
 import numpy as np
 import torch
 from torch import nn
 
-from config import (
-    ACTION_REPEAT, DISCOUNT, EPSILON_DECAY_STEPS, EPSILON_END,
-    HISTORY_LENGTH, MAX_NOOPS, REPLAY_BUFFER_SIZE, SCREEN_SIZE, TD_CLIP,
-)
+from atari import HISTORY_LENGTH, SCREEN_SIZE, pixels
+from .config import DISCOUNT, EPSILON_DECAY_STEPS, EPSILON_END, REPLAY_BUFFER_SIZE, TD_CLIP
 
 
 class CenteredRMSprop(torch.optim.Optimizer):
@@ -34,136 +27,6 @@ class CenteredRMSprop(torch.optim.Optimizer):
                 square.mul_(0.95).addcmul_(p.grad, p.grad, value=0.05)
                 denom = (square - mean.square()).clamp_min_(0).add_(0.01).sqrt_()
                 p.addcdiv_(p.grad, denom, value=-group["lr"])
-
-
-def device_for(name):
-    available = {"cuda": torch.cuda.is_available(),
-                 "mps": torch.backends.mps.is_available(), "cpu": True}
-    if name == "auto":
-        name = next(key for key, ready in available.items() if ready)
-    if not available[name]:
-        raise RuntimeError(f"{name} 사용 불가. PyTorch 설치와 장치를 확인하세요.")
-    return torch.device(name)
-
-
-def preprocess(rgb):
-    """RGB max pooling 이후 휘도 영상으로 변환하고 84 × 84로 축소한다."""
-    gray = cv2.cvtColor(rgb.astype(np.float32), cv2.COLOR_RGB2GRAY)
-    return cv2.resize(gray, (SCREEN_SIZE, SCREEN_SIZE),
-                      interpolation=cv2.INTER_LINEAR).clip(0, 255).astype(np.uint8)
-
-
-class DQNEnvironment:
-    """원본 코드의 action repeat, RGB pooling, NOOP 시작 및 생명 경계를 처리한다."""
-
-    def __init__(self, env, training=False, action_repeat=ACTION_REPEAT):
-        self.env = env
-        self.action_space = env.action_space
-        self.training = training
-        self.action_repeat = action_repeat
-        self.noop = env.unwrapped.get_action_meanings().index("NOOP")
-        self.rng = np.random.default_rng()
-        self.raw = deque(maxlen=2)
-        self.history = deque(maxlen=HISTORY_LENGTH)
-        self.info = None
-
-    def __enter__(self):
-        return self
-
-    def __exit__(self, *args):
-        self.close()
-
-    def close(self):
-        self.env.close()
-
-    def _observation(self):
-        pooled = np.maximum(self.raw[0], self.raw[-1])
-        self.history.append(preprocess(pooled))
-        return np.stack(self.history)
-
-    def _new_history(self):
-        # 이전 생명 또는 게임의 영상이 새 학습 상태에 포함되지 않도록 0으로 채운다.
-        self.history.clear()
-        self.history.extend(np.zeros((SCREEN_SIZE, SCREEN_SIZE), dtype=np.uint8)
-                            for _ in range(HISTORY_LENGTH - 1))
-
-    def _noops(self, random_start):
-        """평가 시작 시 총 1~30회, 학습 구간은 공개 구현의 초기 관측 1회를 포함한다."""
-        self.raw.clear()
-        self._new_history()
-        count = 1
-        if random_start:
-            count = int(self.rng.integers(1, MAX_NOOPS + 1)) + int(self.training)
-        for _ in range(count):
-            frame, _, done, timeout, info = self.env.step(self.noop)
-            self.raw.append(frame.copy())
-            self.info = info
-            if done or timeout:
-                # NOOP 중 실제 게임이 종료되면 새 게임에서 다시 시작한다.
-                return self.reset()
-        return self._observation(), self.info
-
-    def reset(self, seed=None, random_start=True):
-        if seed is not None:
-            self.rng = np.random.default_rng(seed)
-        _, self.info = self.env.reset(seed=seed)
-        return self._noops(random_start)
-
-    def resume(self):
-        """학습상 terminal이 발생해도 남은 생명과 벽돌은 유지한다."""
-        return self._noops(random_start=True)
-
-    def step(self, action):
-        reward_sum = 0.0
-        previous_lives = self.info["lives"]
-        for _ in range(self.action_repeat):
-            frame, reward, done, timeout, info = self.env.step(action)
-            self.raw.append(frame.copy())
-            reward_sum += reward
-            self.info = info
-            # 학습할 때는 생명을 잃은 프레임에서 즉시 반복 행동을 중단한다.
-            if done or timeout or (self.training and info["lives"] < previous_lives):
-                break
-        return self._observation(), reward_sum, done, timeout, info
-
-
-def environment(render=False, training=False, action_repeat=ACTION_REPEAT, max_frames=None):
-    gym.register_envs(ale_py)
-    # 프레임 반복을 직접 처리하여 생명 손실 순간 중단할 수 있게 한다.
-    # 0은 ALE의 자체 게임 시간 제한을 비활성화한다.
-    env = gym.make("ALE/Breakout-v5", obs_type="rgb", frameskip=1,
-                   repeat_action_probability=0.0, full_action_space=False,
-                   max_num_frames_per_episode=0 if max_frames is None else max_frames,
-                   render_mode="human" if render else None)
-    return DQNEnvironment(env, training, action_repeat)
-
-
-def network(actions):
-    # 첫 합성곱의 padding=1은 공식 Lua 네트워크 설정을 따른다.
-    return nn.Sequential(
-        nn.Conv2d(HISTORY_LENGTH, 32, 8, 4, padding=1), nn.ReLU(),
-        nn.Conv2d(32, 64, 4, 2), nn.ReLU(),
-        nn.Conv2d(64, 64, 3, 1), nn.ReLU(),
-        nn.Flatten(), nn.Linear(64 * 7 * 7, 512), nn.ReLU(),
-        nn.Linear(512, actions),
-    )
-
-
-def pixels(x, device):
-    return torch.as_tensor(x, device=device, dtype=torch.float32) / 255
-
-
-@torch.no_grad()
-def greedy(model, state, device, rng):
-    q = model(pixels(state[None], device))[0].cpu().numpy()
-    # Q값이 같으면 첫 번째 행동으로 고정하지 않고 균등하게 선택한다.
-    return int(rng.choice(np.flatnonzero(q == q.max())))
-
-
-def select_action(model, state, device, epsilon, rng, actions):
-    if model is None or rng.random() < epsilon:
-        return int(rng.integers(actions))
-    return greedy(model, state, device, rng)
 
 
 def epsilon_at(previous_steps, warmup):

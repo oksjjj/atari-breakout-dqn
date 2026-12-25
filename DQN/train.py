@@ -1,4 +1,4 @@
-"""Nature DQN 학습. python train.py --resume DQN/runs/RUN_ID"""
+"""Nature DQN 학습. python -m DQN.train --resume DQN/runs/RUN_ID"""
 import argparse
 from collections import deque
 from contextlib import closing
@@ -9,10 +9,10 @@ import numpy as np
 import torch
 from torch.utils.tensorboard import SummaryWriter
 
-import config as cfg
-from dqn import (CenteredRMSprop, Replay, device_for, environment, epsilon_at,
-                 network, select_action, td_values, update)
-from evaluate import play
+from . import config as cfg
+from .dqn import CenteredRMSprop, Replay, epsilon_at, td_values, update
+from atari import EVAL_SEED, HISTORY_LENGTH, device_for, environment, network, select_action
+from playback import play
 from runtime import Checkpoint, capture, compact, expand, restore, save_snapshot, session
 
 
@@ -110,7 +110,7 @@ def learn(args, env, run, stop, writer, store, data, first):
         if args.eval_interval and step % args.eval_interval == 0 and not stop.requested:
             before = monotonic()
             model.eval()
-            results = play(model, device, cfg.EVAL_SEED, step_budget=args.eval_steps,
+            results = play(model, device, EVAL_SEED, step_budget=args.eval_steps,
                            max_frames=None, verbose=False, stop=stop)
             model.train()
             start += monotonic() - before
@@ -172,7 +172,7 @@ def parse_args():
     p.add_argument("--eval-interval", type=int, default=cfg.EVAL_INTERVAL)
     p.add_argument("--eval-steps", type=int, default=cfg.EVAL_STEPS)
     a = p.parse_args()
-    if a.capacity < cfg.BATCH_SIZE + cfg.HISTORY_LENGTH or a.warmup < cfg.BATCH_SIZE:
+    if a.capacity < cfg.BATCH_SIZE + HISTORY_LENGTH or a.warmup < cfg.BATCH_SIZE:
         p.error("capacity >= 36, warmup >= 32")
     if a.save_interval < 1 or a.eval_interval < 0 or a.eval_steps < 1:
         p.error("save-interval >= 1, eval-interval >= 0, eval-steps >= 1")

@@ -5,9 +5,9 @@ import numpy as np
 import torch
 from torch.utils.tensorboard import SummaryWriter
 
-from config import EVAL_SEED
-from dqn import device_for, environment, pixels
-from evaluate import play
+from atari import EVAL_SEED
+from atari import device_for, environment, pixels
+from playback import play
 from runtime import Checkpoint, capture, restore, save_snapshot, session
 from .agent import Agent, policy_actor, optimize
 

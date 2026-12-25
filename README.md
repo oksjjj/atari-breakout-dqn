@@ -1,5 +1,7 @@
 # Atari Breakout · DQN과 PPO
 
+DQN 코드는 `DQN/`, PPO 코드는 `PPO/`에 있습니다. 공통 환경과 전처리는 `atari.py`, 평가와 화면 출력은 `playback.py`, 저장과 재개는 `runtime.py`에서 관리합니다.
+
 저장소 루트에서 모든 명령을 실행합니다. 학습 결과는 알고리즘별로 분리됩니다. 두 모델은 같은 Atari 전처리를 사용하며 가중치 형식은 서로 다릅니다.
 
 ## 1. 설치
@@ -26,7 +28,7 @@ py -3.12 -m venv .venv
 
 ```bash
 python -m pip install -r requirements.txt
-python -c "from dqn import device_for; print(device_for('mps'))"
+python -c "from atari import device_for; print(device_for('mps'))"
 python -m unittest -v
 ```
 
@@ -41,7 +43,7 @@ python -c "import torch,platform; print(platform.machine(), torch.__version__, t
 아래 명령 중 하나를 선택합니다. 실행마다 새 폴더를 만들고 첫 로그에 경로를 출력합니다.
 
 ```bash
-python train.py --device mps
+python -m DQN.train --device mps
 python -m PPO.train --device mps
 ```
 
@@ -60,7 +62,7 @@ python -m PPO.train --device mps
 `RUN_ID`를 로그에 표시된 실제 실행 폴더명으로 바꿉니다. 같은 폴더에 두 학습 프로세스를 동시에 실행하지 마세요.
 
 ```bash
-python train.py --device mps --resume DQN/runs/RUN_ID
+python -m DQN.train --device mps --resume DQN/runs/RUN_ID
 python -m PPO.train --device mps --resume PPO/runs/RUN_ID
 ```
 
@@ -104,11 +106,11 @@ tensorboard --logdir_spec DQN:DQN/runs,PPO:PPO/runs
 ## 5. 평가와 직접 플레이
 
 ```bash
-python evaluate.py --weights DQN/runs/RUN_ID/best.pt --device mps --episodes 30 --seed 1000
+python -m DQN.evaluate --weights DQN/runs/RUN_ID/best.pt --device mps --episodes 30 --seed 1000
 python -m PPO.evaluate --weights PPO/runs/RUN_ID/best.pt --device mps --episodes 30 --seed 1000
-python evaluate.py --weights DQN/runs/RUN_ID/latest.pt --render --episodes 1
+python -m DQN.evaluate --weights DQN/runs/RUN_ID/latest.pt --render --episodes 1
 python -m PPO.evaluate --weights PPO/runs/RUN_ID/latest.pt --render --episodes 1
-python evaluate.py --human --episodes 1
+python -m DQN.evaluate --human --episodes 1
 ```
 
 화면에서 Esc로 종료합니다. 직접 플레이는 좌우 방향키와 스페이스바를 사용합니다. 평가 원점수는 생명 손실 감점 없이 집계합니다.
@@ -116,8 +118,8 @@ python evaluate.py --human --episodes 1
 ## 6. 작은 CPU 실행으로 확인하기
 
 ```bash
-python train.py --device cpu --capacity 100 --warmup 32 --steps 100 --eval-interval 0
-python train.py --device cpu --resume DQN/runs/RUN_ID --steps 200
+python -m DQN.train --device cpu --capacity 100 --warmup 32 --steps 100 --eval-interval 0
+python -m DQN.train --device cpu --resume DQN/runs/RUN_ID --steps 200
 python -m PPO.train --device cpu --steps 64 --envs 2 --horizon 16 --eval-interval 0
 ```
 

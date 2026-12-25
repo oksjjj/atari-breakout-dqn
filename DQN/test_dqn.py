@@ -4,15 +4,15 @@ from unittest.mock import MagicMock, call, patch
 import numpy as np
 import torch
 
-from config import RMSPROP_LR, DISCOUNT, EPSILON_DECAY_STEPS, HISTORY_LENGTH, WARMUP
-from dqn import (DQNEnvironment, Replay, CenteredRMSprop, device_for, environment, epsilon_at,
-                 network, td_values, update)
+from .config import RMSPROP_LR, DISCOUNT, EPSILON_DECAY_STEPS, WARMUP
+from .dqn import Replay, CenteredRMSprop, epsilon_at, td_values, update
+from atari import HISTORY_LENGTH, AtariEnvironment, device_for, environment, network
 
 
 class TestDQN(unittest.TestCase):
-    @patch("evaluate.environment")
+    @patch("playback.environment")
     def test_policy_selects_action_and_raw_score(self, environment):
-        from evaluate import play
+        from playback import play
         env = environment.return_value.__enter__.return_value
         env.env.unwrapped.get_action_meanings.return_value = ["NOOP", "FIRE"]
         env.reset.return_value = (None, {"lives": 5})
@@ -82,8 +82,8 @@ class TestDQN(unittest.TestCase):
                 (rgb(5), 3, False, False, {"lives": 4}),
                 (rgb(6), 4, False, False, {"lives": 4}),
             ]
-            env = DQNEnvironment(raw, training=training)
-            with patch("dqn.preprocess", side_effect=lambda x: np.full((84, 84), x[0, 0, 0], np.uint8)):
+            env = AtariEnvironment(raw, training=training)
+            with patch("atari.preprocess", side_effect=lambda x: np.full((84, 84), x[0, 0, 0], np.uint8)):
                 state, _ = env.reset(seed=1, random_start=False)
                 self.assertEqual(state[:, 0, 0].tolist(), [0] * (HISTORY_LENGTH - 1) + [2])
                 state, reward, done, _, info = env.step(2)
@@ -98,8 +98,8 @@ class TestDQN(unittest.TestCase):
         raw.unwrapped.get_action_meanings.return_value = ["NOOP", "FIRE", "RIGHT", "LEFT"]
         frame = np.full((2, 2, 3), 8, np.uint8)
         raw.step.return_value = (frame, 0, False, False, {"lives": 4})
-        env = DQNEnvironment(raw, training=True)
-        with patch("dqn.MAX_NOOPS", 1), patch("dqn.preprocess", return_value=np.full((84, 84), 8, np.uint8)):
+        env = AtariEnvironment(raw, training=True)
+        with patch("atari.MAX_NOOPS", 1), patch("atari.preprocess", return_value=np.full((84, 84), 8, np.uint8)):
             state, info = env.resume()
         raw.reset.assert_not_called()
         self.assertEqual(raw.step.call_args_list, [call(0), call(0)])

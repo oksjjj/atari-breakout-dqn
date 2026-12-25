@@ -4,7 +4,7 @@ import torch
 from torch import nn
 from torch.distributions import Categorical
 
-from dqn import network, pixels
+from atari import network, pixels
 
 
 class Agent(nn.Module):

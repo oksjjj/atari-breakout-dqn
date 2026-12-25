@@ -3,9 +3,9 @@ import argparse
 import numpy as np
 import torch
 
-from config import EVAL_EPISODES, EVAL_SEED
-from dqn import device_for, environment
-from evaluate import play
+from atari import EVAL_EPISODES, EVAL_SEED
+from atari import device_for, environment
+from playback import play
 from .agent import Agent, policy_actor
 
 
