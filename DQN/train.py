@@ -12,7 +12,7 @@ from torch.utils.tensorboard import SummaryWriter
 from . import config as cfg
 from .dqn import CenteredRMSprop, Replay, epsilon_at, td_values, update
 from atari import EVAL_SEED, HISTORY_LENGTH, device_for, environment, network, select_action
-from playback import play
+from playback import DQN_POLICY, play
 from runtime import Checkpoint, capture, compact, expand, restore, save_snapshot, session
 
 
@@ -33,6 +33,24 @@ def train(args):
                 raise ValueError(f"--steps는 현재 스텝 {first:,}보다 큰 총 목표값이어야 합니다.")
             with SummaryWriter(str(run), purge_step=first + 1 if data else None) as writer:
                 learn(args, env, run, stop, writer, store, data, first)
+
+
+def recheck_best(run, device, budget, stop):
+    path = run / "best.pt"
+    if not path.is_file():
+        return -float("inf")
+    print(f"rechecking best policy={DQN_POLICY} eval_steps={budget:,}", flush=True)
+    # 가중치를 읽을 때 생성하는 평가용 네트워크가 학습 난수에 영향을 주지 않도록 한다.
+    with torch.random.fork_rng(devices=[]):
+        results = play(None, device, EVAL_SEED, weights=path, step_budget=budget,
+                       max_frames=None, verbose=False, stop=stop)
+    if stop.requested:
+        return None
+    if not results:
+        raise RuntimeError("기존 best 재평가에서 완료된 게임이 없습니다. 기존 저장 상태를 유지합니다.")
+    mean = float(np.mean(results))
+    print(f"rechecked best_mean={mean:.2f} episodes={len(results)}", flush=True)
+    return mean
 
 
 def learn(args, env, run, stop, writer, store, data, first):
@@ -61,6 +79,11 @@ def learn(args, env, run, stop, writer, store, data, first):
             validation_batch = expand(data["validation"], device)
         scores.extend(data["scores"])
         best_score = data["best"]
+        if data.get("best_policy") != DQN_POLICY and args.eval_interval:
+            best_score = recheck_best(run, device, args.eval_steps, stop)
+            if best_score is None:
+                print("재평가 중단. 기존 재개 파일을 유지합니다.", flush=True)
+                return
         score, length, boundary, game_over = data["episode"]
         state, info = restore(env, data["env"], args.seed)
         rng.bit_generator.state = data["rng"]
@@ -147,7 +170,7 @@ def learn(args, env, run, stop, writer, store, data, first):
             print(f"saving step={step:,}", flush=True)
             store.save(dict(step=step, settings=settings, model=model.state_dict(),
                             target=target.state_dict(), optimizer=optimizer.state_dict(),
-                            best=best_score, scores=list(scores), rng=rng.bit_generator.state,
+                            best=best_score, best_policy=DQN_POLICY, scores=list(scores), rng=rng.bit_generator.state,
                             episode=(score, length, boundary, game_over), env=capture(env),
                             validation=compact(validation_batch)), replay)
             save_snapshot(model, run, "latest")

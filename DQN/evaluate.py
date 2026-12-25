@@ -5,14 +5,14 @@ import numpy as np
 import torch
 
 from atari import EVAL_EPISODES, EVAL_SEED, device_for
-from playback import play
+from playback import DQN_POLICY, play
 
 
 def evaluate(weights, device, episodes, seed, render=False, human=False):
     """화면 표시 여부와 관계없이 동일한 평가 정책을 사용한다."""
     policy = "human" if human else "random"
     if weights is not None and not human:
-        policy = "epsilon_greedy"
+        policy = DQN_POLICY
     print(f"device={device} policy={policy}", flush=True)
     raw_scores = [] if render or human else None
     remaining_lives = [] if render or human else None

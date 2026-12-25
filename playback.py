@@ -7,6 +7,11 @@ from atari import (ACTION_REPEAT, EVAL_EPSILON, EVAL_MAX_FRAMES, RANDOM_ACTION_R
                    environment, network, select_action)
 
 
+# 약 2초간 무득점이면 다음 행동부터 탐색한다.
+STALL_STEPS = 30
+DQN_POLICY = "conditional_epsilon_greedy"
+
+
 class WindowClosed(Exception):
     """사용자가 평가 창을 닫았다."""
 
@@ -97,6 +102,7 @@ def play(model, device, seed, episodes=None, step_budget=None,
                                     random_start=episodes is not None or total_steps > 0)
             score = 0.0
             steps = 0
+            scoreless = 0
             while True:
                 if stop is not None and stop.requested:
                     return scores
@@ -107,11 +113,17 @@ def play(model, device, seed, episodes=None, step_budget=None,
                 elif actor is not None:
                     action = actor(state)
                 else:
-                    action = select_action(model, state, device, EVAL_EPSILON, rng, env.action_space.n)
+                    epsilon = EVAL_EPSILON if scoreless >= STALL_STEPS else 0.0
+                    action = select_action(model, state, device, epsilon, rng, env.action_space.n)
                 state, reward, done, timeout, new_info = env.step(action)
                 score += reward
                 steps += 1
                 total_steps += 1
+                if actor is None and model is not None and not human:
+                    if reward > 0 or new_info["lives"] < info["lives"]:
+                        scoreless = 0
+                    else:
+                        scoreless += 1
                 info = new_info
                 if done or timeout or (max_frames is not None and steps * repeat >= max_frames):
                     if raw_scores is not None:
