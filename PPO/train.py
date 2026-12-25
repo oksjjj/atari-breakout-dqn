@@ -39,7 +39,7 @@ def train(args):
         writer = stack.enter_context(SummaryWriter(str(run), purge_step=step+1 if args.resume else None))
         settings = {k: v for k, v in vars(args).items() if k not in ("device", "resume")}
         writer.add_text("config", str(settings), step)
-        print(f"device={device} run={run} algorithm=PPO start={step:,}", flush=True)
+        print(f"device={device} run={run} algorithm=PPO start={step:,} target={args.steps:,}", flush=True)
         while step < args.steps:
             rollout = []
             fraction = 1 - step / args.steps
@@ -108,7 +108,7 @@ def train(args):
 def parse_args():
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("--device", default="auto", choices=["cpu", "cuda", "mps", "auto"])
-    p.add_argument("--steps", type=int, default=10_000_000)
+    p.add_argument("--steps", type=int, default=50_000_000)
     p.add_argument("--envs", type=int, default=8)
     p.add_argument("--horizon", type=int, default=128)
     p.add_argument("--seed", type=int, default=1)

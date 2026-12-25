@@ -42,7 +42,7 @@ def learn(args, env, run, stop, writer, store, data, first):
     settings = {k: v for k, v in vars(args).items() if k not in ("weights", "resume", "device")}
     writer.add_text("config", str(settings), first)
     print(f"device={device} run={run} optimizer=CenteredRMSprop lr={args.lr} "
-          f"capacity={args.capacity:,} eval_steps={args.eval_steps:,} start={first:,}", flush=True)
+          f"capacity={args.capacity:,} eval_steps={args.eval_steps:,} start={first:,} target={args.steps:,}", flush=True)
     model = network(env.action_space.n)
     if args.weights:
         model.load_state_dict(torch.load(args.weights, map_location="cpu", weights_only=True))
