@@ -31,13 +31,13 @@ class TestDQN(unittest.TestCase):
         env = environment.return_value.__enter__.return_value
         env.reset.return_value = (None, {"lives": 5})
         env.step.side_effect = [
-            (None, int(i == 32), i == 64, False, {"lives": 5 if i < 63 else 4})
-            for i in range(1, 65)
+            (None, int(i == 227), i == 454, False, {"lives": 5 if i < 453 else 4})
+            for i in range(1, 455)
         ]
         play(object(), "cpu", 1, episodes=1, verbose=False)
         self.assertTrue(env.step.call_args.kwargs["match_training_serve"])
         self.assertEqual([c.args[3] for c in select.call_args_list],
-                         [0.0]*30 + [0.1]*2 + [0.0]*30 + [0.1, 0.0])
+                         [0.0]*225 + [0.1]*2 + [0.0]*225 + [0.1, 0.0])
 
     @patch("atari.MAX_NOOPS", 1)
     @patch("atari.preprocess", side_effect=lambda frame: frame[:, :, 0])
