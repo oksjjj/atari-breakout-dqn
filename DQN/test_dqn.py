@@ -24,19 +24,48 @@ class TestDQN(unittest.TestCase):
         self.assertEqual(raw, [864])
         self.assertEqual(scores, [864])
 
-    @patch("playback.select_action", return_value=2)
     @patch("playback.environment")
-    def test_conditional_exploration(self, environment, select):
+    def test_loop_second_action(self, environment):
         from playback import play
         env = environment.return_value.__enter__.return_value
-        env.reset.return_value = (None, {"lives": 5})
-        env.step.side_effect = [
-            (None, int(i == 32), i == 64, False, {"lives": 5 if i < 63 else 4})
-            for i in range(1, 65)
-        ]
-        play(object(), "cpu", 1, episodes=1, verbose=False)
-        self.assertEqual([c.args[3] for c in select.call_args_list],
-                         [0.0]*30 + [0.1]*2 + [0.0]*30 + [0.1, 0.0])
+        state = np.zeros((4, 84, 84), dtype=np.uint8)
+        env.reset.return_value = state, {"lives": 5}
+        model = MagicMock(return_value=torch.tensor([[1., 4., 3., 2.]]))
+        for event in ("none", "score", "life", "different"):
+            actions = []
+
+            def step(action, *, track_ball):
+                i = len(actions)
+                actions.append(action)
+                # 긴 무득점 후 3회 하강. 경로 두 구간이 같으면 한 번만 개입한다.
+                if i < 40:
+                    track_ball(i, 130)
+                else:
+                    track_ball(70 + int(i == 42 and event == "different"), 163)
+                    track_ball(72, 165)
+                lives = 4 if event == "life" and i >= 41 else 5
+                return state, int(event == "score" and i == 41), i == 44, False, {"lives": lives}
+
+            env.step.side_effect = step
+            play(model, "cpu", 1, episodes=1, verbose=False)
+            self.assertEqual(actions, [1]*43 + [2 if event == "none" else 1, 1])
+
+    def test_loop_memory_by_path(self):
+        from playback import BallLoop
+        loop = BallLoop()
+
+        def repeat(xs):
+            for x in xs:
+                loop.observe(x, 163)
+                loop.observe(72, 165)
+            rank = loop.next_rank()
+            self.assertEqual(loop.next_rank(), 1)
+            return rank
+
+        self.assertEqual([repeat([x]*3) for x in (70, 80, 70, 70, 70, 80)],
+                         [2, 2, 3, None, None, 3])
+        self.assertEqual(repeat([70, 80, 70, 80, 70]), 2)
+        self.assertEqual(repeat([80, 70, 80, 70, 80]), 3)
 
     def test_device(self):
         for cuda, mps, expected in [(True, True, "cuda"), (False, True, "mps"),

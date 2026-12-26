@@ -3,13 +3,64 @@ from contextlib import contextmanager, nullcontext
 import numpy as np
 import torch
 
-from atari import (ACTION_REPEAT, EVAL_EPSILON, EVAL_MAX_FRAMES, RANDOM_ACTION_REPEAT,
-                   environment, network, select_action)
+from atari import (ACTION_REPEAT, EVAL_MAX_FRAMES, RANDOM_ACTION_REPEAT,
+                   environment, network, pixels, select_action)
 
 
-# 약 2초간 무득점이면 다음 행동부터 탐색한다.
-STALL_STEPS = 30
-DQN_POLICY = "conditional_epsilon_greedy"
+DQN_POLICY = "greedy_loop_ranked_v1"
+
+
+class BallLoop:
+    """패들로 내려오는 공이 같은 경로를 두 주기 연속 이동했는지 확인한다."""
+
+    def __init__(self):
+        self.path = []
+        self.crossings = []
+        self.pending = None
+        self.attempts = {}
+
+    def next_rank(self):
+        """반복 확인 직후 한 번만 개입한다. None은 순위를 소진한 경로다."""
+        if self.pending is None:
+            return 1
+        key = self.pending
+        self.pending = None
+        self.path.clear()
+        self.crossings.clear()
+        rank = self.attempts.get(key, 2)
+        if rank > 3:
+            return None
+        self.attempts[key] = rank + 1
+        return rank
+
+    def observe(self, x, y):
+        # RAM y=165는 화면 y=174 부근이다. 패들에 닿기 전에 행동을 바꾼다.
+        crossing = bool(self.path) and self.path[-1][1] < 165 <= y
+        self.path.append((x, y))
+        if not crossing:
+            return
+        end = len(self.path) - 1
+        self.crossings.append(end)
+        # 한 번의 왕복뿐 아니라 여러 번 반사된 뒤 돌아오는 긴 주기도 비교한다.
+        for n in range(1, (len(self.crossings) - 1) // 2 + 1):
+            start = self.crossings[-2*n-1]
+            mid = self.crossings[-n-1]
+            if mid - start != end - mid or self.path[start] != (x, y):
+                continue
+            if self.path[start:mid+1] == self.path[mid:end+1]:
+                # 여러 왕복으로 구성된 A-B와 B-A는 같은 주기로 기억한다.
+                cuts = self.crossings[-n-1:]
+                parts = tuple(bytes(v for point in self.path[i:j] for v in point)
+                              for i, j in zip(cuts, cuts[1:]))
+                self.pending = min(parts[k:] + parts[:k] for k in range(n))
+                break
+
+
+@torch.no_grad()
+def ranked_action(model, state, device, rank):
+    q = model(pixels(state[None], device))[0].cpu().numpy()
+    # 동점이면 행동 번호가 작은 순서로 정렬한다.
+    return int(np.argsort(-q, kind="stable")[rank - 1])
 
 
 class WindowClosed(Exception):
@@ -102,7 +153,7 @@ def play(model, device, seed, episodes=None, step_budget=None,
                                     random_start=episodes is not None or total_steps > 0)
             score = 0.0
             steps = 0
-            scoreless = 0
+            loop = BallLoop() if model is not None and actor is None and not human else None
             while True:
                 if stop is not None and stop.requested:
                     return scores
@@ -112,18 +163,23 @@ def play(model, device, seed, episodes=None, step_budget=None,
                         return scores  # 중단한 게임은 평균에서 제외한다.
                 elif actor is not None:
                     action = actor(state)
+                elif loop is not None:
+                    rank = loop.next_rank()
+                    if rank is None:
+                        action = select_action(model, state, device, 0.1, rng, env.action_space.n)
+                    else:
+                        action = ranked_action(model, state, device, rank)
                 else:
-                    epsilon = EVAL_EPSILON if scoreless >= STALL_STEPS else 0.0
-                    action = select_action(model, state, device, epsilon, rng, env.action_space.n)
-                state, reward, done, timeout, new_info = env.step(action)
+                    action = select_action(None, state, device, 0.0, rng, env.action_space.n)
+                if loop is None:
+                    state, reward, done, timeout, new_info = env.step(action)
+                else:
+                    state, reward, done, timeout, new_info = env.step(action, track_ball=loop.observe)
+                    if reward > 0 or new_info["lives"] < info["lives"]:
+                        loop = BallLoop()
                 score += reward
                 steps += 1
                 total_steps += 1
-                if actor is None and model is not None and not human:
-                    if reward > 0 or new_info["lives"] < info["lives"]:
-                        scoreless = 0
-                    else:
-                        scoreless += 1
                 info = new_info
                 if done or timeout or (max_frames is not None and steps * repeat >= max_frames):
                     if raw_scores is not None:

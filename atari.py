@@ -12,7 +12,6 @@ HISTORY_LENGTH = 4
 ACTION_REPEAT = 4
 RANDOM_ACTION_REPEAT = 6
 MAX_NOOPS = 30
-EVAL_EPSILON = 0.1
 EVAL_EPISODES = 30
 EVAL_MAX_FRAMES = 18_000
 EVAL_SEED = 1000
@@ -98,11 +97,15 @@ class AtariEnvironment:
         """학습상 terminal이 발생해도 남은 생명과 벽돌은 유지한다."""
         return self._serve(random_start=True)
 
-    def step(self, action):
+    def step(self, action, *, track_ball=None):
         reward_sum = 0.0
         previous_lives = self.info["lives"]
         for _ in range(self.action_repeat):
             frame, reward, done, timeout, info = self.env.step(action)
+            if track_ball is not None:
+                # Breakout ALE에서 공의 x, y 좌표. 반복 행동 사이의 프레임도 기록한다.
+                ram = self.env.unwrapped.ale.getRAM()
+                track_ball(int(ram[99]), int(ram[101]))
             self.raw.append(frame.copy())
             reward_sum += reward
             self.info = info
