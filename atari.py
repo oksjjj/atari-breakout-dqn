@@ -48,6 +48,7 @@ class AtariEnvironment:
         self.fire = meanings.index("FIRE")
         self.rng = np.random.default_rng()
         self.raw = deque(maxlen=2)
+        self.ball_y = deque(maxlen=2)
         self.history = deque(maxlen=HISTORY_LENGTH)
         self.info = None
 
@@ -74,6 +75,7 @@ class AtariEnvironment:
     def _serve_actions(self, random_start, *, after_loss=False):
         """평가 시작 시 총 1~30회, 학습 구간은 공개 구현의 초기 관측 1회를 포함한다."""
         self.raw.clear()
+        self.ball_y.clear()
         self._new_history()
         count = 1
         if random_start:
@@ -101,12 +103,25 @@ class AtariEnvironment:
         """학습상 terminal이 발생해도 남은 생명과 벽돌은 유지한다."""
         return self._serve(random_start=True)
 
+    def allows_exploration(self):
+        """DQN 평가에서 화면 상단 또는 상승 중인 공에만 탐색을 허용한다."""
+        if len(self.ball_y) < 2:
+            return False
+        previous, current = self.ball_y
+        if current == 0:
+            return False
+        # Breakout RAM[101] + 9가 원본 화면에서 공의 윗변이며 높이는 4픽셀이다.
+        center_y = current + 9 + 2
+        return center_y < self.raw[-1].shape[0] // 2 or current < previous
+
     def step(self, action, *, match_training_serve=False):
         reward_sum = 0.0
         previous_lives = self.info["lives"]
-        for _ in range(self.action_repeat):
+        for i in range(self.action_repeat):
             frame, reward, done, timeout, info = self.env.step(action)
             self.raw.append(frame.copy())
+            if match_training_serve and i >= self.action_repeat - 2:
+                self.ball_y.append(int(self.env.unwrapped.ale.getRAM()[101]))
             reward_sum += reward
             self.info = info
             if done or timeout:

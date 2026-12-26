@@ -30,6 +30,8 @@ class TestDQN(unittest.TestCase):
         from playback import play
         env = environment.return_value.__enter__.return_value
         env.reset.return_value = (None, {"lives": 5})
+        # 225회 무득점 직후 하단 하강 시 탐색을 막고, 상승 시 다시 허용한다.
+        env.allows_exploration.side_effect = [False, True, True]
         env.step.side_effect = [
             (None, int(i == 227), i == 454, False, {"lives": 5 if i < 453 else 4})
             for i in range(1, 455)
@@ -37,7 +39,7 @@ class TestDQN(unittest.TestCase):
         play(object(), "cpu", 1, episodes=1, verbose=False)
         self.assertTrue(env.step.call_args.kwargs["match_training_serve"])
         self.assertEqual([c.args[3] for c in select.call_args_list],
-                         [0.0]*225 + [0.1]*2 + [0.0]*225 + [0.1, 0.0])
+                         [0.0]*226 + [0.1] + [0.0]*225 + [0.1, 0.0])
 
     @patch("atari.MAX_NOOPS", 1)
     @patch("atari.preprocess", side_effect=lambda frame: frame[:, :, 0])
@@ -80,6 +82,17 @@ class TestDQN(unittest.TestCase):
                 self.assertEqual(environment.call_args.kwargs["max_frames"],
                                  None if render or human else limit)
                 self.assertEqual(scores, [864] if render or human else [855])
+
+    def test_ball_direction_guard(self):
+        raw = MagicMock()
+        raw.unwrapped.get_action_meanings.return_value = ["NOOP", "FIRE"]
+        env = AtariEnvironment(raw)
+        env.raw.append(np.zeros((210, 160, 3), np.uint8))
+        self.assertFalse(env.allows_exploration())
+        for prev, y, expected in [(92, 93, True), (93, 94, False), (155, 156, False),
+                                  (156, 155, True), (155, 155, False), (180, 0, False)]:
+            env.ball_y.extend([prev, y])
+            self.assertEqual(env.allows_exploration(), expected)
 
     def test_device(self):
         for cuda, mps, expected in [(True, True, "cuda"), (False, True, "mps"),

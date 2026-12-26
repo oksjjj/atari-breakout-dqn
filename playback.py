@@ -9,7 +9,7 @@ from atari import (ACTION_REPEAT, EVAL_EPSILON, EVAL_MAX_FRAMES, RANDOM_ACTION_R
 
 # 약 15초간 무득점이면 다음 행동부터 탐색한다.
 STALL_STEPS = 15 * 60 // ACTION_REPEAT
-DQN_POLICY = "conditional_epsilon_greedy_15s_train_serve"
+DQN_POLICY = "conditional_epsilon_greedy_15s_ball_guard"
 
 
 class WindowClosed(Exception):
@@ -117,7 +117,8 @@ def play(model, device, seed, episodes=None, step_budget=None,
                 elif actor is not None:
                     action = actor(state)
                 else:
-                    epsilon = EVAL_EPSILON if scoreless >= STALL_STEPS else 0.0
+                    explore = scoreless >= STALL_STEPS and env.allows_exploration()
+                    epsilon = EVAL_EPSILON if explore else 0.0
                     action = select_action(model, state, device, epsilon, rng, env.action_space.n)
                 if dqn:
                     state, reward, done, timeout, new_info = env.step(action, match_training_serve=True)
