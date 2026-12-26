@@ -1,4 +1,5 @@
 """작은 CPU 실험으로 직렬화와 연속 학습의 동등성을 확인한다."""
+from types import SimpleNamespace
 import tempfile
 import unittest
 from contextlib import chdir, closing
@@ -16,6 +17,30 @@ from runtime import Checkpoint, Stop, best_fields, restore_best_step
 
 
 class TestResume(unittest.TestCase):
+    @patch("DQN.train.play", return_value=[])
+    def test_empty_recheck_keeps_best(self, play):
+        with tempfile.TemporaryDirectory() as tmp:
+            run = Path(tmp)
+            path = run / "best.pt"
+            path.write_bytes(b"original")
+            args = SimpleNamespace(eval_interval=250000, eval_steps=125000, skip_best_recheck=False)
+            data = dict(best=710.5, best_step=500000, best_policy="old")
+            stop = Stop()
+            result = train.resume_best(run, data, args, "cpu", stop)
+            self.assertEqual(result, (710.5, 500000, "old", train.DQN_POLICY))
+            self.assertEqual(path.read_bytes(), b"original")
+            self.assertEqual(train.resume_best(run, dict(data, recheck_policy=train.DQN_POLICY),
+                                               args, "cpu", stop), result)
+            args.skip_best_recheck = True
+            self.assertEqual(train.resume_best(run, data, args, "cpu", stop), result)
+            play.assert_called_once()
+            args.skip_best_recheck = False
+            play.return_value = [600, 800]
+            self.assertEqual(train.resume_best(run, data, args, "cpu", stop),
+                             (700, 500000, train.DQN_POLICY, None))
+            stop.requested = True
+            self.assertIsNone(train.resume_best(run, data, args, "cpu", stop))
+
     def test_best_log(self):
         with tempfile.TemporaryDirectory() as tmp:
             run = Path(tmp)
