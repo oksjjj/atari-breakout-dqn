@@ -7,9 +7,9 @@ from atari import (ACTION_REPEAT, EVAL_EPSILON, EVAL_MAX_FRAMES, RANDOM_ACTION_R
                    environment, network, select_action)
 
 
-# 약 6초간 무득점이면 패들 접촉 직전에만 탐색을 허용한다.
-STALL_STEPS = 6 * 60 // ACTION_REPEAT
-DQN_POLICY = "conditional_epsilon_greedy_6s_pre_contact"
+# 약 2초간 무득점이면 다음 행동부터 탐색한다.
+STALL_STEPS = 30
+DQN_POLICY = "conditional_epsilon_greedy_2s_train_serve"
 
 
 class WindowClosed(Exception):
@@ -117,8 +117,7 @@ def play(model, device, seed, episodes=None, step_budget=None,
                 elif actor is not None:
                     action = actor(state)
                 else:
-                    explore = scoreless >= STALL_STEPS and env.allows_exploration()
-                    epsilon = EVAL_EPSILON if explore else 0.0
+                    epsilon = EVAL_EPSILON if scoreless >= STALL_STEPS else 0.0
                     action = select_action(model, state, device, epsilon, rng, env.action_space.n)
                 if dqn:
                     state, reward, done, timeout, new_info = env.step(action, match_training_serve=True)
