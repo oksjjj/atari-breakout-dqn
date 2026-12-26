@@ -12,10 +12,26 @@ from DQN import train
 from PPO import train as ppo
 from PPO.agent import gae
 from DQN.dqn import Replay
-from runtime import Checkpoint, Stop
+from runtime import Checkpoint, Stop, best_fields, restore_best_step
 
 
 class TestResume(unittest.TestCase):
+    def test_best_log(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            run = Path(tmp)
+            data = {"step": 800000}
+            self.assertIsNone(restore_best_step(run, data))
+            (run / "train.log").write_text(
+                "step=250,000 eval_mean=8.00 best=True\n"
+                "step=500,000 eval_mean=9.00 best=True\n"
+                "step=750,000 eval_mean=7.00\n"
+                "step=1,000,000 eval_mean=10.00 best=True\n", encoding="utf-8")
+            self.assertEqual(restore_best_step(run, data), 500000)
+            data["best_step"] = 250000
+            self.assertEqual(restore_best_step(run, data), 250000)
+            self.assertEqual(best_fields(9, 500000), " best_score=9.00 best_step=500,000")
+            self.assertEqual(best_fields(9, None), " best_score=9.00 best_step=N/A")
+
     def test_ring(self):
         with tempfile.TemporaryDirectory() as tmp:
             store = Checkpoint(Path(tmp), "DQN")

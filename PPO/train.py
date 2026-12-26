@@ -8,6 +8,7 @@ from torch.utils.tensorboard import SummaryWriter
 from atari import EVAL_SEED
 from atari import device_for, environment, pixels
 from playback import play
+from runtime import best_fields, restore_best_step
 from runtime import Checkpoint, capture, restore, save_snapshot, session
 from .agent import Agent, policy_actor, optimize
 
@@ -26,8 +27,10 @@ def train(args):
         envs = [stack.enter_context(environment(training=True)) for _ in range(n)]
         model = Agent(envs[0].action_space.n).to(device)
         optimizer = torch.optim.Adam(model.parameters(), lr=0.00025, eps=1e-5)
+        best_step = None
         step, best, scores = 0, -float("inf"), [0.0] * n
         if data:
+            best_step = restore_best_step(run, data)
             step, best, scores = data["step"], data["best"], data["scores"]
             model.load_state_dict(data["model"])
             optimizer.load_state_dict(data["optimizer"])
@@ -88,14 +91,17 @@ def train(args):
                     log = f" eval_mean={mean:.2f}"
                     if mean > best:
                         best = mean
+                        best_step = step
                         save_snapshot(model, run, "best")
                         log += " best=True"
+                    else:
+                        log += best_fields(best, best_step)
             save = (stop.requested or step == args.steps or evaluate_now
                     or step//args.save_interval > prev//args.save_interval)
             if save or step//10000 > prev//10000:
                 print(f"step={step:,} loss={loss:.4f}{log}", flush=True)
             if save:
-                store.save(dict(step=step, settings=settings, best=best, scores=scores,
+                store.save(dict(step=step, settings=settings, best=best, best_step=best_step, scores=scores,
                                 model=model.state_dict(), optimizer=optimizer.state_dict(),
                                 envs=[capture(e) for e in envs]))
                 save_snapshot(model, run, "latest")

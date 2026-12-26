@@ -1,5 +1,6 @@
 """실행 폴더, 중단 신호 및 재개용 상태 관리."""
 import io
+import re
 import signal
 import sqlite3
 import sys
@@ -12,6 +13,28 @@ from pathlib import Path
 import ale_py
 import numpy as np
 import torch
+
+
+def restore_best_step(run, data):
+    if "best_step" in data:
+        return data["best_step"]
+    # 이전 체크포인트는 최고점만 저장했으므로 마지막 갱신 로그를 찾는다.
+    last = None
+    path = run / "train.log"
+    if path.is_file():
+        with path.open(encoding="utf-8", errors="replace") as lines:
+            for line in lines:
+                match = re.match(r"^step=([0-9,]+) .*\bbest=True\s*$", line)
+                if match:
+                    step = int(match[1].replace(",", ""))
+                    if step <= data["step"]:
+                        last = step
+    return last
+
+
+def best_fields(score, step):
+    step_text = f"{step:,}" if step is not None else "N/A"
+    return f" best_score={score:.2f} best_step={step_text}"
 
 
 def atomic_save(data, path):

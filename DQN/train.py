@@ -13,6 +13,7 @@ from . import config as cfg
 from .dqn import CenteredRMSprop, Replay, epsilon_at, td_values, update
 from atari import EVAL_SEED, HISTORY_LENGTH, device_for, environment, network, select_action
 from playback import DQN_POLICY, play
+from runtime import best_fields, restore_best_step
 from runtime import Checkpoint, capture, compact, expand, restore, save_snapshot, session
 
 
@@ -79,6 +80,7 @@ def learn(args, env, run, stop, writer, store, data, first):
             validation_batch = expand(data["validation"], device)
         scores.extend(data["scores"])
         best_score = data["best"]
+        best_step = restore_best_step(run, data)
         if data.get("best_policy") != DQN_POLICY and args.eval_interval:
             best_score = recheck_best(run, device, args.eval_steps, stop)
             if best_score is None:
@@ -95,6 +97,7 @@ def learn(args, env, run, stop, writer, store, data, first):
         boundary = game_over = False
         score = length = 0
         best_score = -float("inf")
+        best_step = None
 
     start = monotonic()
     for step in range(first + 1, args.steps + 1):
@@ -147,8 +150,11 @@ def learn(args, env, run, stop, writer, store, data, first):
                     log = f" eval_mean={mean:.2f} episodes={len(results)}"
                     if mean > best_score:
                         best_score = mean
+                        best_step = step
                         save_snapshot(model, run, "best")
                         best_suffix = " best=True"
+                    else:
+                        best_suffix = best_fields(best_score, best_step)
                 if validation_batch is not None:
                     with torch.no_grad():
                         q, y, max_q = td_values(model, target, validation_batch)
@@ -170,7 +176,7 @@ def learn(args, env, run, stop, writer, store, data, first):
             print(f"saving step={step:,}", flush=True)
             store.save(dict(step=step, settings=settings, model=model.state_dict(),
                             target=target.state_dict(), optimizer=optimizer.state_dict(),
-                            best=best_score, best_policy=DQN_POLICY, scores=list(scores), rng=rng.bit_generator.state,
+                            best=best_score, best_step=best_step, best_policy=DQN_POLICY, scores=list(scores), rng=rng.bit_generator.state,
                             episode=(score, length, boundary, game_over), env=capture(env),
                             validation=compact(validation_batch)), replay)
             save_snapshot(model, run, "latest")
