@@ -36,14 +36,14 @@ def train(args):
                 learn(args, env, run, stop, writer, store, data, first)
 
 
-def recheck_best(run, device, budget, stop):
+def recheck_best(run, device, budget, stop, seed):
     path = run / "best.pt"
     if not path.is_file():
         return -float("inf")
-    print(f"rechecking best policy={DQN_POLICY} eval_steps={budget:,}", flush=True)
+    print(f"rechecking best policy={DQN_POLICY} seed={seed} eval_steps={budget:,}", flush=True)
     # 가중치를 읽을 때 생성하는 평가용 네트워크가 학습 난수에 영향을 주지 않도록 한다.
     with torch.random.fork_rng(devices=[]):
-        results = play(None, device, EVAL_SEED, weights=path, step_budget=budget,
+        results = play(None, device, seed, weights=path, step_budget=budget,
                        max_frames=None, verbose=False, stop=stop)
     if stop.requested:
         return None
@@ -59,27 +59,25 @@ def resume_best(run, data, args, device, stop):
     score = data["best"]
     step = restore_best_step(run, data)
     policy = data.get("best_policy")
-    attempted = data.get("recheck_policy")
+    seed = data.get("validation_seed", EVAL_SEED)
     if not (run / "best.pt").is_file():
-        return -float("inf"), None, DQN_POLICY, None
-    if args.eval_interval and DQN_POLICY not in (policy, attempted):
-        updated = None if args.skip_best_recheck else recheck_best(run, device, args.eval_steps, stop)
+        return -float("inf"), None, DQN_POLICY, seed
+    if args.eval_interval and policy != DQN_POLICY:
+        updated = recheck_best(run, device, args.eval_steps, stop, seed)
         if stop.requested:
             return None
         if updated is not None:
-            return updated, step, DQN_POLICY, None
-        # 미완료 게임은 점수에 포함하지 않는다. 재시도 기록과 점수의 출처를 구분한다.
-        attempted = DQN_POLICY
-    if policy != DQN_POLICY and args.eval_interval:
-        print("warning=keeping_previous_policy_best" + best_fields(score, step), flush=True)
-    return score, step, policy, attempted
+            return updated, step, DQN_POLICY, seed
+        seed += 1
+        print("recheck=pending" + best_fields(score, step), flush=True)
+    return score, step, policy, seed
 
 
 def learn(args, env, run, stop, writer, store, data, first):
     device = device_for(args.device)
     rng = np.random.default_rng(args.seed)
     torch.manual_seed(args.seed)
-    settings = {k: v for k, v in vars(args).items() if k not in ("weights", "resume", "device", "skip_best_recheck")}
+    settings = {k: v for k, v in vars(args).items() if k not in ("weights", "resume", "device")}
     writer.add_text("config", str(settings), first)
     print(f"device={device} run={run} optimizer=CenteredRMSprop lr={args.lr} "
           f"capacity={args.capacity:,} eval_steps={args.eval_steps:,} start={first:,} target={args.steps:,}", flush=True)
@@ -104,7 +102,7 @@ def learn(args, env, run, stop, writer, store, data, first):
         if restored is None:
             print("재평가 중단. 기존 재개 파일을 유지합니다.", flush=True)
             return
-        best_score, best_step, best_policy, recheck_policy = restored
+        best_score, best_step, best_policy, validation_seed = restored
         score, length, boundary, game_over = data["episode"]
         state, info = restore(env, data["env"], args.seed)
         rng.bit_generator.state = data["rng"]
@@ -117,7 +115,7 @@ def learn(args, env, run, stop, writer, store, data, first):
         score = length = 0
         best_score = -float("inf")
         best_step = None
-        best_policy, recheck_policy = DQN_POLICY, None
+        best_policy, validation_seed = DQN_POLICY, EVAL_SEED
 
     start = monotonic()
     for step in range(first + 1, args.steps + 1):
@@ -156,8 +154,14 @@ def learn(args, env, run, stop, writer, store, data, first):
         best_suffix = ""
         if args.eval_interval and step % args.eval_interval == 0 and not stop.requested:
             before = monotonic()
+            # 미완료 재평가만 다시 시도한다. 두 모델의 시드와 평가 예산은 동일하게 유지한다.
+            if best_policy != DQN_POLICY:
+                updated = recheck_best(run, device, args.eval_steps, stop, validation_seed)
+                if updated is not None:
+                    best_score, best_policy = updated, DQN_POLICY
+                    print("rechecked" + best_fields(best_score, best_step), flush=True)
             model.eval()
-            results = play(model, device, EVAL_SEED, step_budget=args.eval_steps,
+            results = play(model, device, validation_seed, step_budget=args.eval_steps,
                            max_frames=None, verbose=False, stop=stop)
             model.train()
             start += monotonic() - before
@@ -168,14 +172,18 @@ def learn(args, env, run, stop, writer, store, data, first):
                     mean = float(np.mean(results))
                     writer.add_scalar("validation/mean_score", mean, step)
                     log = f" eval_mean={mean:.2f} episodes={len(results)}"
-                    if mean > best_score:
+                    if best_policy != DQN_POLICY:
+                        best_suffix = " recheck=pending" + best_fields(best_score, best_step)
+                    elif mean > best_score:
                         best_score = mean
                         best_step = step
-                        best_policy, recheck_policy = DQN_POLICY, None
+                        best_policy = DQN_POLICY
                         save_snapshot(model, run, "best")
                         best_suffix = " best=True"
                     else:
                         best_suffix = best_fields(best_score, best_step)
+                if best_policy != DQN_POLICY:
+                    validation_seed += 1
                 if validation_batch is not None:
                     with torch.no_grad():
                         q, y, max_q = td_values(model, target, validation_batch)
@@ -198,7 +206,7 @@ def learn(args, env, run, stop, writer, store, data, first):
             store.save(dict(step=step, settings=settings, model=model.state_dict(),
                             target=target.state_dict(), optimizer=optimizer.state_dict(),
                             best=best_score, best_step=best_step, best_policy=best_policy,
-                            recheck_policy=recheck_policy, scores=list(scores), rng=rng.bit_generator.state,
+                            validation_seed=validation_seed, scores=list(scores), rng=rng.bit_generator.state,
                             episode=(score, length, boundary, game_over), env=capture(env),
                             validation=compact(validation_batch)), replay)
             save_snapshot(model, run, "latest")
@@ -223,11 +231,7 @@ def parse_args():
     p.add_argument("--save-interval", type=int, default=cfg.SAVE_INTERVAL)
     p.add_argument("--eval-interval", type=int, default=cfg.EVAL_INTERVAL)
     p.add_argument("--eval-steps", type=int, default=cfg.EVAL_STEPS)
-    p.add_argument("--skip-best-recheck", action="store_true",
-                   help="재개 시 기존 best 재평가를 건너뛰고 이전 점수를 유지")
     a = p.parse_args()
-    if a.skip_best_recheck and not a.resume:
-        p.error("--skip-best-recheck는 --resume과 함께 사용하세요.")
     if a.capacity < cfg.BATCH_SIZE + HISTORY_LENGTH or a.warmup < cfg.BATCH_SIZE:
         p.error("capacity >= 36, warmup >= 32")
     if a.save_interval < 1 or a.eval_interval < 0 or a.eval_steps < 1:

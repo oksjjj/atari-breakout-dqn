@@ -23,21 +23,18 @@ class TestResume(unittest.TestCase):
             run = Path(tmp)
             path = run / "best.pt"
             path.write_bytes(b"original")
-            args = SimpleNamespace(eval_interval=250000, eval_steps=125000, skip_best_recheck=False)
+            args = SimpleNamespace(eval_interval=250000, eval_steps=125000)
             data = dict(best=710.5, best_step=500000, best_policy="old")
             stop = Stop()
             result = train.resume_best(run, data, args, "cpu", stop)
-            self.assertEqual(result, (710.5, 500000, "old", train.DQN_POLICY))
+            self.assertEqual(result, (710.5, 500000, "old", train.EVAL_SEED + 1))
             self.assertEqual(path.read_bytes(), b"original")
-            self.assertEqual(train.resume_best(run, dict(data, recheck_policy=train.DQN_POLICY),
-                                               args, "cpu", stop), result)
-            args.skip_best_recheck = True
-            self.assertEqual(train.resume_best(run, data, args, "cpu", stop), result)
             play.assert_called_once()
-            args.skip_best_recheck = False
+            self.assertEqual(play.call_args.kwargs["weights"], path)
             play.return_value = [600, 800]
             self.assertEqual(train.resume_best(run, data, args, "cpu", stop),
-                             (700, 500000, train.DQN_POLICY, None))
+                             (700, 500000, train.DQN_POLICY, train.EVAL_SEED))
+            self.assertEqual(path.read_bytes(), b"original")
             stop.requested = True
             self.assertIsNone(train.resume_best(run, data, args, "cpu", stop))
 
