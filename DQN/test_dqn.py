@@ -30,16 +30,16 @@ class TestDQN(unittest.TestCase):
         from playback import play
         env = environment.return_value.__enter__.return_value
         env.reset.return_value = (None, {"lives": 5})
-        # 225회 무득점 직후 하단 하강 시 탐색을 막고, 상승 시 다시 허용한다.
+        # 90스텝 이후에도 패들 접근 조건이 참인 스텝에서만 탐색한다.
         env.allows_exploration.side_effect = [False, True, True]
         env.step.side_effect = [
-            (None, int(i == 227), i == 454, False, {"lives": 5 if i < 453 else 4})
-            for i in range(1, 455)
+            (None, int(i == 92), i == 184, False, {"lives": 5 if i < 183 else 4})
+            for i in range(1, 185)
         ]
         play(object(), "cpu", 1, episodes=1, verbose=False)
         self.assertTrue(env.step.call_args.kwargs["match_training_serve"])
         self.assertEqual([c.args[3] for c in select.call_args_list],
-                         [0.0]*226 + [0.1] + [0.0]*225 + [0.1, 0.0])
+                         [0.0]*91 + [0.1] + [0.0]*90 + [0.1, 0.0])
 
     @patch("atari.MAX_NOOPS", 1)
     @patch("atari.preprocess", side_effect=lambda frame: frame[:, :, 0])
@@ -87,12 +87,24 @@ class TestDQN(unittest.TestCase):
         raw = MagicMock()
         raw.unwrapped.get_action_meanings.return_value = ["NOOP", "FIRE"]
         env = AtariEnvironment(raw)
-        env.raw.append(np.zeros((210, 160, 3), np.uint8))
         self.assertFalse(env.allows_exploration())
-        for prev, y, expected in [(92, 93, True), (93, 94, False), (155, 156, False),
-                                  (156, 155, True), (155, 155, False), (180, 0, False)]:
-            env.ball_y.extend([prev, y])
-            self.assertEqual(env.allows_exploration(), expected)
+        for positions, expected in [
+            ((90, 91, 92), False), ((169, 170, 171), False),
+            ((170, 171, 172), True), ((173, 174, 175), True),
+            ((174, 175, 176), False), ((165, 167, 168), False),
+            ((167, 169, 170), True), ((163, 165, 167), True),
+            ((177, 176, 174), False), ((175, 177, 175), False),
+            ((175, 176, 0), False),
+        ]:
+            env.ball_y.extend(positions)
+            self.assertEqual(env.allows_exploration(), expected, positions)
+        for speed in (1, 1.5, 2):
+            for phase in range(4):
+                decisions = 0
+                for t in range(phase, 40, 4):
+                    env.ball_y.extend(int(145 + speed*k) for k in (t-2, t-1, t))
+                    decisions += env.allows_exploration()
+                self.assertEqual(decisions, 1)
 
     def test_device(self):
         for cuda, mps, expected in [(True, True, "cuda"), (False, True, "mps"),

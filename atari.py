@@ -48,7 +48,7 @@ class AtariEnvironment:
         self.fire = meanings.index("FIRE")
         self.rng = np.random.default_rng()
         self.raw = deque(maxlen=2)
-        self.ball_y = deque(maxlen=2)
+        self.ball_y = deque(maxlen=3)
         self.history = deque(maxlen=HISTORY_LENGTH)
         self.info = None
 
@@ -104,15 +104,17 @@ class AtariEnvironment:
         return self._serve(random_start=True)
 
     def allows_exploration(self):
-        """DQN 평가에서 화면 상단 또는 상승 중인 공에만 탐색을 허용한다."""
-        if len(self.ball_y) < 2:
+        """DQN 평가에서 공이 패들 높이에 닿기 직전 한 스텝만 탐색한다."""
+        if len(self.ball_y) < 3:
             return False
-        previous, current = self.ball_y
-        if current == 0:
+        first, previous, current = self.ball_y
+        if not (0 < first < previous < current):
             return False
-        # Breakout RAM[101] + 9가 원본 화면에서 공의 윗변이며 높이는 4픽셀이다.
-        center_y = current + 9 + 2
-        return center_y < self.raw[-1].shape[0] // 2 or current < previous
+        # Breakout RAM[101] 기준 패들 접촉선은 약 177이다.
+        # 1, 2픽셀씩 번갈아 내려오는 경우까지 반영해 두 프레임 평균 속도를 쓴다.
+        speed = (current - first) / 2
+        # 입력 지연 1프레임을 고려하여 기본 4프레임 반복에서 2~5프레임 전을 선택한다.
+        return current + speed < 177 <= current + speed * (1 + self.action_repeat)
 
     def step(self, action, *, match_training_serve=False):
         reward_sum = 0.0
@@ -120,7 +122,7 @@ class AtariEnvironment:
         for i in range(self.action_repeat):
             frame, reward, done, timeout, info = self.env.step(action)
             self.raw.append(frame.copy())
-            if match_training_serve and i >= self.action_repeat - 2:
+            if match_training_serve and i >= self.action_repeat - self.ball_y.maxlen:
                 self.ball_y.append(int(self.env.unwrapped.ale.getRAM()[101]))
             reward_sum += reward
             self.info = info
