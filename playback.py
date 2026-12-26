@@ -82,6 +82,9 @@ def play(model, device, seed, episodes=None, step_budget=None,
     """전체 게임 평가. 학습 중 검증은 스텝 예산, 최종 평가는 게임 수로 제한한다."""
     if (episodes is None) == (step_budget is None):
         raise ValueError("episodes 또는 step_budget 중 하나만 지정해야 합니다")
+    # 화면을 띄우면 ALE와 아래 플레이 루프 양쪽의 프레임 제한을 해제한다.
+    if render or human:
+        max_frames = None
     scores = []
     repeat = RANDOM_ACTION_REPEAT if model is None and weights is None and actor is None else ACTION_REPEAT
     if human:

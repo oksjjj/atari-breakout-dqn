@@ -61,6 +61,26 @@ class TestDQN(unittest.TestCase):
             self.assertEqual((score, done, truncated, info["lives"]), (1, False, timeout, 4))
             raw.reset.assert_not_called()
 
+    @patch("playback.game_window")
+    @patch("playback.select_action", return_value=0)
+    @patch("playback.environment")
+    def test_frame_limit_only_without_display(self, environment, select, window):
+        from playback import play
+        window.return_value.__enter__.return_value.return_value = 0
+        env = environment.return_value.__enter__.return_value
+        env.reset.return_value = (None, {"lives": 1})
+        for render, human, actor in [(True, False, None), (True, False, lambda s: 0),
+                                     (False, True, None), (False, False, None)]:
+            with self.subTest(render=render, human=human, actor=actor):
+                env.step.side_effect = [(None, 855, False, False, {"lives": 1}),
+                                        (None, 9, True, False, {"lives": 1})]
+                limit = 1 if human else 4
+                scores = play(object(), "cpu", 1, episodes=1, render=render, human=human,
+                              actor=actor, max_frames=limit, verbose=False)
+                self.assertEqual(environment.call_args.kwargs["max_frames"],
+                                 None if render or human else limit)
+                self.assertEqual(scores, [864] if render or human else [855])
+
     def test_device(self):
         for cuda, mps, expected in [(True, True, "cuda"), (False, True, "mps"),
                                     (False, False, "cpu")]:
