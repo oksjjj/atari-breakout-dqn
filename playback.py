@@ -9,7 +9,7 @@ from atari import (ACTION_REPEAT, EVAL_EPSILON, EVAL_MAX_FRAMES, RANDOM_ACTION_R
 
 # 약 6초간 무득점이면 다음 행동부터 탐색한다.
 STALL_STEPS = 6 * 60 // ACTION_REPEAT
-DQN_POLICY = "conditional_epsilon_greedy_6s"
+DQN_POLICY = "conditional_epsilon_greedy_6s_train_serve"
 
 
 class WindowClosed(Exception):
@@ -96,6 +96,7 @@ def play(model, device, seed, episodes=None, step_budget=None,
             model = network(env.action_space.n)
             model.load_state_dict(torch.load(weights, map_location="cpu", weights_only=True))
             model.to(device).eval()
+        dqn = actor is None and model is not None and not human
         while (episodes is None or len(scores) < episodes) and \
                 (step_budget is None or total_steps < step_budget):
             state, info = env.reset(seed=seed + len(scores),
@@ -115,11 +116,14 @@ def play(model, device, seed, episodes=None, step_budget=None,
                 else:
                     epsilon = EVAL_EPSILON if scoreless >= STALL_STEPS else 0.0
                     action = select_action(model, state, device, epsilon, rng, env.action_space.n)
-                state, reward, done, timeout, new_info = env.step(action)
+                if dqn:
+                    state, reward, done, timeout, new_info = env.step(action, match_training_serve=True)
+                else:
+                    state, reward, done, timeout, new_info = env.step(action)
                 score += reward
                 steps += 1
                 total_steps += 1
-                if actor is None and model is not None and not human:
+                if dqn:
                     if reward > 0 or new_info["lives"] < info["lives"]:
                         scoreless = 0
                     else:

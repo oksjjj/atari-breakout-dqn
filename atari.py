@@ -71,15 +71,18 @@ class AtariEnvironment:
         self.history.extend(np.zeros((SCREEN_SIZE, SCREEN_SIZE), dtype=np.uint8)
                             for _ in range(HISTORY_LENGTH - 1))
 
-    def _serve(self, random_start):
+    def _serve_actions(self, random_start, *, after_loss=False):
         """평가 시작 시 총 1~30회, 학습 구간은 공개 구현의 초기 관측 1회를 포함한다."""
         self.raw.clear()
         self._new_history()
         count = 1
         if random_start:
-            count = int(self.rng.integers(1, MAX_NOOPS + 1)) + int(self.training)
+            count = int(self.rng.integers(1, MAX_NOOPS + 1)) + int(self.training or after_loss)
         # 발사까지 환경 초기화로 처리해 PPO와 DQN이 실제로 선택한 행동만 학습한다.
-        for action in [self.noop] * count + [self.fire]:
+        return [self.noop] * count + [self.fire]
+
+    def _serve(self, random_start):
+        for action in self._serve_actions(random_start):
             frame, _, done, timeout, info = self.env.step(action)
             self.raw.append(frame.copy())
             self.info = info
@@ -98,7 +101,7 @@ class AtariEnvironment:
         """학습상 terminal이 발생해도 남은 생명과 벽돌은 유지한다."""
         return self._serve(random_start=True)
 
-    def step(self, action):
+    def step(self, action, *, match_training_serve=False):
         reward_sum = 0.0
         previous_lives = self.info["lives"]
         for _ in range(self.action_repeat):
@@ -109,12 +112,18 @@ class AtariEnvironment:
             if done or timeout:
                 break
             if info["lives"] < previous_lives:
-                # 학습은 resume()에서 발사하고, 평가·직접 플레이는 여기서 바로 발사한다.
+                # 학습은 별도 resume()을 호출한다. DQN 평가도 같은 초기화와 발사 순서를 쓴다.
                 if not self.training and info["lives"] > 0:
-                    frame, reward, done, timeout, info = self.env.step(self.fire)
-                    self.raw.append(frame.copy())
-                    reward_sum += reward
-                    self.info = info
+                    actions = (self._serve_actions(True, after_loss=True)
+                               if match_training_serve else [self.fire])
+                    for serve_action in actions:
+                        frame, reward, done, timeout, info = self.env.step(serve_action)
+                        self.raw.append(frame.copy())
+                        reward_sum += reward
+                        self.info = info
+                        # 평가 시간 제한에 도달하면 새 게임으로 넘어가지 않는다.
+                        if done or timeout:
+                            break
                 break
         return self._observation(), reward_sum, done, timeout, info
 

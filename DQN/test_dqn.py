@@ -35,8 +35,31 @@ class TestDQN(unittest.TestCase):
             for i in range(1, 185)
         ]
         play(object(), "cpu", 1, episodes=1, verbose=False)
+        self.assertTrue(env.step.call_args.kwargs["match_training_serve"])
         self.assertEqual([c.args[3] for c in select.call_args_list],
                          [0.0]*90 + [0.1]*2 + [0.0]*90 + [0.1, 0.0])
+
+    @patch("atari.MAX_NOOPS", 1)
+    @patch("atari.preprocess", side_effect=lambda frame: frame[:, :, 0])
+    def test_eval_serve_matches_training(self, preprocess):
+        raw = MagicMock()
+        raw.unwrapped.get_action_meanings.return_value = ["NOOP", "FIRE", "RIGHT"]
+        frame = lambda n: np.full((84, 84, 3), n, np.uint8)
+        for timeout in (False, True):
+            raw.reset_mock()
+            env = AtariEnvironment(raw)
+            env.info = {"lives": 5}
+            env.history.extend([frame(9)[:, :, 0]] * 4)
+            raw.step.side_effect = [(frame(9), 1, False, False, {"lives": 4}),
+                                    (frame(2), 0, False, timeout, {"lives": 4}),
+                                    (frame(3), 0, False, False, {"lives": 4}),
+                                    (frame(4), 0, False, False, {"lives": 4})]
+            obs, score, done, truncated, info = env.step(2, match_training_serve=True)
+            self.assertEqual(raw.step.call_args_list, [call(2), call(0)] +
+                             ([] if timeout else [call(0), call(1)]))
+            self.assertEqual(obs[:, 0, 0].tolist(), [0, 0, 0, 2 if timeout else 4])
+            self.assertEqual((score, done, truncated, info["lives"]), (1, False, timeout, 4))
+            raw.reset.assert_not_called()
 
     def test_device(self):
         for cuda, mps, expected in [(True, True, "cuda"), (False, True, "mps"),
