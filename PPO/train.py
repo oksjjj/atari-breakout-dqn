@@ -82,7 +82,7 @@ def train(args):
             log = ""
             if evaluate_now and not stop.requested:
                 model.eval()
-                results = play(model, device, EVAL_SEED, episodes=args.episodes,
+                results = play(model, device, EVAL_SEED, episodes=args.episodes, max_frames=None,
                                actor=policy_actor(model, device, EVAL_SEED), verbose=False, stop=stop)
                 model.train()
                 if len(results) == args.episodes:
