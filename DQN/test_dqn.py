@@ -31,12 +31,12 @@ class TestDQN(unittest.TestCase):
         env = environment.return_value.__enter__.return_value
         env.reset.return_value = (None, {"lives": 5})
         env.step.side_effect = [
-            (None, int(i == 32), i == 64, False, {"lives": 5 if i < 63 else 4})
-            for i in range(1, 65)
+            (None, int(i == 92), i == 184, False, {"lives": 5 if i < 183 else 4})
+            for i in range(1, 185)
         ]
         play(object(), "cpu", 1, episodes=1, verbose=False)
         self.assertEqual([c.args[3] for c in select.call_args_list],
-                         [0.0]*30 + [0.1]*2 + [0.0]*30 + [0.1, 0.0])
+                         [0.0]*90 + [0.1]*2 + [0.0]*90 + [0.1, 0.0])
 
     def test_device(self):
         for cuda, mps, expected in [(True, True, "cuda"), (False, True, "mps"),

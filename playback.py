@@ -7,9 +7,9 @@ from atari import (ACTION_REPEAT, EVAL_EPSILON, EVAL_MAX_FRAMES, RANDOM_ACTION_R
                    environment, network, select_action)
 
 
-# 약 2초간 무득점이면 다음 행동부터 탐색한다.
-STALL_STEPS = 30
-DQN_POLICY = "conditional_epsilon_greedy"
+# 약 6초간 무득점이면 다음 행동부터 탐색한다.
+STALL_STEPS = 6 * 60 // ACTION_REPEAT
+DQN_POLICY = "conditional_epsilon_greedy_6s"
 
 
 class WindowClosed(Exception):
