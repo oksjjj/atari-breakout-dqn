@@ -4,12 +4,12 @@ import numpy as np
 import torch
 
 from atari import (ACTION_REPEAT, EVAL_EPSILON, EVAL_MAX_FRAMES, RANDOM_ACTION_REPEAT,
-                   environment, network, greedy)
+                   environment, network, select_action)
 
 
-# 게임 시간 약 3초간 무득점이면 다음 행동부터 탐색한다.
-STALL_STEPS = 3 * 60 // ACTION_REPEAT
-DQN_POLICY = "conditional_epsilon_greedy_3s_once"
+# 약 2초간 무득점이면 다음 행동부터 탐색한다.
+STALL_STEPS = 30
+DQN_POLICY = "conditional_epsilon_greedy"
 
 
 class WindowClosed(Exception):
@@ -106,28 +106,21 @@ def play(model, device, seed, episodes=None, step_budget=None,
             while True:
                 if stop is not None and stop.requested:
                     return scores
-                explored = False
                 if human:
                     action = read_action()
                     if action is None:
                         return scores  # 중단한 게임은 평균에서 제외한다.
                 elif actor is not None:
                     action = actor(state)
-                elif model is None:
-                    action = int(rng.integers(env.action_space.n))
                 else:
-                    action = greedy(model, state, device, rng)
-                    if scoreless >= STALL_STEPS and rng.random() < EVAL_EPSILON:
-                        # 이번 스텝의 Greedy 행동을 제외한 나머지 중 균등하게 한 번만 선택한다.
-                        alternatives = [a for a in range(env.action_space.n) if a != action]
-                        action = int(rng.choice(alternatives))
-                        explored = True
+                    epsilon = EVAL_EPSILON if scoreless >= STALL_STEPS else 0.0
+                    action = select_action(model, state, device, epsilon, rng, env.action_space.n)
                 state, reward, done, timeout, new_info = env.step(action)
                 score += reward
                 steps += 1
                 total_steps += 1
                 if actor is None and model is not None and not human:
-                    if explored or reward > 0 or new_info["lives"] < info["lives"]:
+                    if reward > 0 or new_info["lives"] < info["lives"]:
                         scoreless = 0
                     else:
                         scoreless += 1

@@ -24,26 +24,19 @@ class TestDQN(unittest.TestCase):
         self.assertEqual(raw, [864])
         self.assertEqual(scores, [864])
 
-    @patch("playback.greedy", return_value=2)
+    @patch("playback.select_action", return_value=2)
     @patch("playback.environment")
-    def test_conditional_exploration(self, environment, greedy):
+    def test_conditional_exploration(self, environment, select):
         from playback import play
         env = environment.return_value.__enter__.return_value
-        env.action_space.n = 4
         env.reset.return_value = (None, {"lives": 5})
-        # 46번째에는 탐색하지 않고 47번째에 탐색한다. 이후 득점과 생명 손실도 확인한다.
         env.step.side_effect = [
-            (None, int(i == 92), i == 183, False, {"lives": 5 if i < 137 else 4})
-            for i in range(1, 184)
+            (None, int(i == 32), i == 64, False, {"lives": 5 if i < 63 else 4})
+            for i in range(1, 65)
         ]
-        with patch("playback.np.random.default_rng") as factory:
-            rng = factory.return_value
-            rng.random.side_effect = [0.11, 0.09, 0.0]
-            rng.choice.side_effect = [3, 0]
-            play(object(), "cpu", 1, episodes=1, verbose=False)
-        self.assertEqual(rng.choice.call_args_list, [call([0, 1, 3])]*2)
-        self.assertEqual(env.step.call_args_list,
-                         [call(2)]*46 + [call(3)] + [call(2)]*135 + [call(0)])
+        play(object(), "cpu", 1, episodes=1, verbose=False)
+        self.assertEqual([c.args[3] for c in select.call_args_list],
+                         [0.0]*30 + [0.1]*2 + [0.0]*30 + [0.1, 0.0])
 
     def test_device(self):
         for cuda, mps, expected in [(True, True, "cuda"), (False, True, "mps"),
