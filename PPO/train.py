@@ -5,7 +5,7 @@ import numpy as np
 import torch
 from torch.utils.tensorboard import SummaryWriter
 
-from atari import EVAL_SEED
+from atari import CLEAR_SCORE, EVAL_SEED
 from atari import device_for, environment, pixels
 from playback import play
 from runtime import best_fields, restore_best_step
@@ -35,6 +35,11 @@ def train(args):
             model.load_state_dict(data["model"])
             optimizer.load_state_dict(data["optimizer"])
             obs = [restore(e, data["envs"][i], args.seed+i) for i, e in enumerate(envs)]
+            for i, env in enumerate(envs):
+                env.episode_score = scores[i]
+                if scores[i] >= CLEAR_SCORE:
+                    obs[i] = env.reset()
+                    scores[i] = 0.0
             torch.set_rng_state(data["torch_rng"])
             data.clear()
         else:

@@ -11,7 +11,7 @@ from torch.utils.tensorboard import SummaryWriter
 
 from . import config as cfg
 from .dqn import CenteredRMSprop, Replay, epsilon_at, td_values, update
-from atari import EVAL_SEED, HISTORY_LENGTH, device_for, environment, network, select_action
+from atari import CLEAR_SCORE, EVAL_SEED, HISTORY_LENGTH, device_for, environment, network, select_action
 from playback import DQN_POLICY, play
 from runtime import best_fields, restore_best_step
 from runtime import Checkpoint, capture, compact, expand, restore, save_snapshot, session
@@ -105,6 +105,11 @@ def learn(args, env, run, stop, writer, store, data, first):
         best_score, best_step, best_policy, validation_seed = restored
         score, length, boundary, game_over = data["episode"]
         state, info = restore(env, data["env"], args.seed)
+        env.episode_score = score
+        if score >= CLEAR_SCORE:  # 이전 버전에서 이미 클리어한 채 저장한 게임
+            boundary = game_over = True
+            scores.append(score)
+            score = length = 0
         rng.bit_generator.state = data["rng"]
         torch.set_rng_state(data["torch_rng"])
         data.clear()

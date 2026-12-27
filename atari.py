@@ -7,6 +7,7 @@ import numpy as np
 import torch
 from torch import nn
 
+CLEAR_SCORE = 864
 SCREEN_SIZE = 84
 HISTORY_LENGTH = 4
 ACTION_REPEAT = 4
@@ -50,6 +51,7 @@ class AtariEnvironment:
         self.raw = deque(maxlen=2)
         self.history = deque(maxlen=HISTORY_LENGTH)
         self.info = None
+        self.episode_score = 0
 
     def __enter__(self):
         return self
@@ -94,6 +96,7 @@ class AtariEnvironment:
     def reset(self, seed=None, random_start=True):
         if seed is not None:
             self.rng = np.random.default_rng(seed)
+        self.episode_score = 0
         _, self.info = self.env.reset(seed=seed)
         return self._serve(random_start)
 
@@ -101,14 +104,21 @@ class AtariEnvironment:
         """학습상 terminal이 발생해도 남은 생명과 벽돌은 유지한다."""
         return self._serve(random_start=True)
 
+    def _advance(self, action):
+        frame, reward, done, timeout, info = self.env.step(action)
+        self.raw.append(frame.copy())
+        self.info = info
+        # 두 번째 벽을 모두 깨면 남은 생명과 무관하게 해당 프레임에서 종료한다.
+        # 학습용 보상 클리핑 전에 게임 원점수를 누적하며 생명 손실 시에도 유지한다.
+        self.episode_score += reward
+        return reward, done or self.episode_score >= CLEAR_SCORE, timeout, info
+
     def step(self, action, *, match_training_serve=False):
         reward_sum = 0.0
         previous_lives = self.info["lives"]
         for _ in range(self.action_repeat):
-            frame, reward, done, timeout, info = self.env.step(action)
-            self.raw.append(frame.copy())
+            reward, done, timeout, info = self._advance(action)
             reward_sum += reward
-            self.info = info
             if done or timeout:
                 break
             if info["lives"] < previous_lives:
@@ -117,10 +127,8 @@ class AtariEnvironment:
                     actions = (self._serve_actions(True, after_loss=True)
                                if match_training_serve else [self.fire])
                     for serve_action in actions:
-                        frame, reward, done, timeout, info = self.env.step(serve_action)
-                        self.raw.append(frame.copy())
+                        reward, done, timeout, info = self._advance(serve_action)
                         reward_sum += reward
-                        self.info = info
                         # 평가 시간 제한에 도달하면 새 게임으로 넘어가지 않는다.
                         if done or timeout:
                             break

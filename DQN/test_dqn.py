@@ -81,6 +81,34 @@ class TestDQN(unittest.TestCase):
                                  None if render or human else limit)
                 self.assertEqual(scores, [864] if render or human else [855])
 
+    @patch("atari.preprocess", return_value=np.zeros((84, 84), np.uint8))
+    def test_clear_stops_on_winning_frame(self, preprocess):
+        frame = np.zeros((2, 2, 3), np.uint8)
+        for training, repeat in [(True, 4), (False, 4), (False, 1)]:
+            raw = MagicMock()
+            raw.unwrapped.get_action_meanings.return_value = ["NOOP", "FIRE"]
+            raw.reset.return_value = frame, {"lives": 5}
+            raw.step.return_value = frame, 0, False, False, {"lives": 5}
+            env = AtariEnvironment(raw, training=training, action_repeat=repeat)
+            env.reset(random_start=False)
+            env.episode_score = 431
+            raw.step.side_effect = [(frame, 1, False, False, {"lives": 5})] + [
+                (frame, 0, False, False, {"lives": 5})] * (repeat - 1)
+            self.assertFalse(env.step(0)[2])
+            raw.step.side_effect = None
+            env.resume()
+            self.assertEqual(env.episode_score, 432)
+            env.episode_score = 857
+            raw.reset_mock()
+            raw.step.return_value = frame, 7, False, False, {"lives": 1}
+            _, reward, done, timeout, info = env.step(0)
+            raw.step.assert_called_once_with(0)
+            self.assertEqual((reward, done, timeout, info["lives"]), (7, True, False, 1))
+            self.assertEqual(env.episode_score, 864)
+            raw.step.return_value = frame, 0, False, False, {"lives": 5}
+            env.reset(random_start=False)
+            self.assertEqual(env.episode_score, 0)
+
     def test_device(self):
         for cuda, mps, expected in [(True, True, "cuda"), (False, True, "mps"),
                                     (False, False, "cpu")]:
