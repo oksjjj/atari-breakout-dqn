@@ -223,11 +223,11 @@ def learn(args, env, run, stop, writer, store, data, first, build_network):
                 break
 
 
-def parse_args(description=__doc__):
+def parse_args(description=__doc__, *, default_capacity=cfg.REPLAY_CAPACITY):
     p = argparse.ArgumentParser(description=description)
     p.add_argument("--device", choices=["auto", "cpu", "mps", "cuda"], default="auto")
     p.add_argument("--steps", type=int, help="누적 목표 스텝")
-    p.add_argument("--capacity", type=int, default=cfg.REPLAY_CAPACITY)
+    p.add_argument("--capacity", type=int, default=default_capacity)
     p.add_argument("--warmup", type=int, default=cfg.WARMUP)
     p.add_argument("--seed", type=int, default=cfg.TRAIN_SEED)
     mode = p.add_mutually_exclusive_group()

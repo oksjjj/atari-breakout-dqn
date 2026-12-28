@@ -109,6 +109,13 @@ class TestResume(unittest.TestCase):
         self.check_run(train, "DQN", ["--steps", "81", "--warmup", "32", "--capacity", "50",
                                      "--eval-interval", "0"], "update")
 
+    def test_replay_capacity_defaults(self):
+        with patch("sys.argv", ["train"]):
+            self.assertEqual(train.parse_args().capacity, 1_000_000)
+            self.assertEqual(large.parse_args().capacity, 2_000_000)
+        with patch("sys.argv", ["train", "--capacity", "64"]):
+            self.assertEqual(large.parse_args().capacity, 64)
+
     def test_dqn_large(self):
         model = large.large_network(4)
         self.assertEqual([layer.out_channels for layer in model if isinstance(layer, torch.nn.Conv2d)],
