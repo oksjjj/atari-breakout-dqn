@@ -17,9 +17,9 @@ from runtime import best_fields, restore_best_step
 from runtime import Checkpoint, capture, compact, expand, restore, save_snapshot, session
 
 
-def train(args):
-    with session("DQN", args.resume) as (run, stop):
-        store = Checkpoint(run, "DQN")
+def train(args, *, algorithm="DQN", build_network=network):
+    with session(algorithm, args.resume) as (run, stop):
+        store = Checkpoint(run, algorithm)
         with closing(store.db), environment(training=True) as env:
             data = store.load() if args.resume else None
             if data:
@@ -33,10 +33,10 @@ def train(args):
             if args.steps <= first:
                 raise ValueError(f"--steps는 현재 스텝 {first:,}보다 큰 총 목표값이어야 합니다.")
             with SummaryWriter(str(run), purge_step=first + 1 if data else None) as writer:
-                learn(args, env, run, stop, writer, store, data, first)
+                learn(args, env, run, stop, writer, store, data, first, build_network)
 
 
-def recheck_best(run, device, budget, stop, seed):
+def recheck_best(run, device, budget, stop, seed, build_network=network):
     path = run / "best.pt"
     if not path.is_file():
         return -float("inf")
@@ -44,6 +44,7 @@ def recheck_best(run, device, budget, stop, seed):
     # 가중치를 읽을 때 생성하는 평가용 네트워크가 학습 난수에 영향을 주지 않도록 한다.
     with torch.random.fork_rng(devices=[]):
         results = play(None, device, seed, weights=path, step_budget=budget,
+                       build_network=build_network,
                        max_frames=None, verbose=False, stop=stop)
     if stop.requested:
         return None
@@ -55,7 +56,7 @@ def recheck_best(run, device, budget, stop, seed):
     return mean
 
 
-def resume_best(run, data, args, device, stop):
+def resume_best(run, data, args, device, stop, build_network=network):
     score = data["best"]
     step = restore_best_step(run, data)
     policy = data.get("best_policy")
@@ -63,7 +64,7 @@ def resume_best(run, data, args, device, stop):
     if not (run / "best.pt").is_file():
         return -float("inf"), None, DQN_POLICY, seed
     if args.eval_interval and policy != DQN_POLICY:
-        updated = recheck_best(run, device, args.eval_steps, stop, seed)
+        updated = recheck_best(run, device, args.eval_steps, stop, seed, build_network)
         if stop.requested:
             return None
         if updated is not None:
@@ -73,7 +74,7 @@ def resume_best(run, data, args, device, stop):
     return score, step, policy, seed
 
 
-def learn(args, env, run, stop, writer, store, data, first):
+def learn(args, env, run, stop, writer, store, data, first, build_network):
     device = device_for(args.device)
     rng = np.random.default_rng(args.seed)
     torch.manual_seed(args.seed)
@@ -81,7 +82,7 @@ def learn(args, env, run, stop, writer, store, data, first):
     writer.add_text("config", str(settings), first)
     print(f"device={device} run={run} optimizer=CenteredRMSprop lr={args.lr} "
           f"capacity={args.capacity:,} eval_steps={args.eval_steps:,} start={first:,} target={args.steps:,}", flush=True)
-    model = network(env.action_space.n)
+    model = build_network(env.action_space.n)
     if args.weights:
         model.load_state_dict(torch.load(args.weights, map_location="cpu", weights_only=True))
     model.to(device)
@@ -98,7 +99,7 @@ def learn(args, env, run, stop, writer, store, data, first):
         if data["validation"] is not None:
             validation_batch = expand(data["validation"], device)
         scores.extend(data["scores"])
-        restored = resume_best(run, data, args, device, stop)
+        restored = resume_best(run, data, args, device, stop, build_network)
         if restored is None:
             print("재평가 중단. 기존 재개 파일을 유지합니다.", flush=True)
             return
@@ -161,7 +162,7 @@ def learn(args, env, run, stop, writer, store, data, first):
             before = monotonic()
             # 미완료 재평가만 다시 시도한다. 두 모델의 시드와 평가 예산은 동일하게 유지한다.
             if best_policy != DQN_POLICY:
-                updated = recheck_best(run, device, args.eval_steps, stop, validation_seed)
+                updated = recheck_best(run, device, args.eval_steps, stop, validation_seed, build_network)
                 if updated is not None:
                     best_score, best_policy = updated, DQN_POLICY
                     print("rechecked" + best_fields(best_score, best_step), flush=True)
@@ -222,8 +223,8 @@ def learn(args, env, run, stop, writer, store, data, first):
                 break
 
 
-def parse_args():
-    p = argparse.ArgumentParser(description=__doc__)
+def parse_args(description=__doc__):
+    p = argparse.ArgumentParser(description=description)
     p.add_argument("--device", choices=["auto", "cpu", "mps", "cuda"], default="auto")
     p.add_argument("--steps", type=int, help="누적 목표 스텝")
     p.add_argument("--capacity", type=int, default=cfg.REPLAY_CAPACITY)

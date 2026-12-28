@@ -147,13 +147,14 @@ def environment(render=False, training=False, action_repeat=ACTION_REPEAT, max_f
     return AtariEnvironment(env, training, action_repeat)
 
 
-def network(actions):
+def network(actions, *, channels=(32, 64, 64)):
+    c1, c2, c3 = channels
     # 첫 합성곱의 padding=1은 공식 Lua 네트워크 설정을 따른다.
     return nn.Sequential(
-        nn.Conv2d(HISTORY_LENGTH, 32, 8, 4, padding=1), nn.ReLU(),
-        nn.Conv2d(32, 64, 4, 2), nn.ReLU(),
-        nn.Conv2d(64, 64, 3, 1), nn.ReLU(),
-        nn.Flatten(), nn.Linear(64 * 7 * 7, 512), nn.ReLU(),
+        nn.Conv2d(HISTORY_LENGTH, c1, 8, 4, padding=1), nn.ReLU(),
+        nn.Conv2d(c1, c2, 4, 2), nn.ReLU(),
+        nn.Conv2d(c2, c3, 3, 1), nn.ReLU(),
+        nn.Flatten(), nn.Linear(c3 * 7 * 7, 512), nn.ReLU(),
         nn.Linear(512, actions),
     )
 

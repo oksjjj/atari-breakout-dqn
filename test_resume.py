@@ -10,6 +10,7 @@ import numpy as np
 import torch
 
 from DQN import train
+from DQN_Large import train as large
 from PPO import train as ppo
 from PPO.agent import gae
 from DQN.dqn import Replay
@@ -79,7 +80,7 @@ class TestResume(unittest.TestCase):
                      np.array([2.]), gamma=1, lam=1)
         np.testing.assert_allclose(adv[:, 0], [4, 3, 7])
 
-    def check_run(self, module, name, options, event):
+    def check_run(self, module, name, options, event, *, trainer=None):
         with tempfile.TemporaryDirectory() as tmp, chdir(tmp):
             def run(*opts):
                 with patch("sys.argv", ["train", "--device", "cpu", *opts]):
@@ -87,14 +88,15 @@ class TestResume(unittest.TestCase):
                 return sorted(Path(name, "runs").iterdir())[-1]
 
             a = run(*options)
-            real = getattr(module, event)
+            trainer = trainer or module
+            real = getattr(trainer, event)
 
             def request_stop(*args, **kwargs):
                 result = real(*args, **kwargs)
                 Stop.requested = True
                 return result
 
-            with patch.object(Stop, "requested", False), patch.object(module, event, request_stop):
+            with patch.object(Stop, "requested", False), patch.object(trainer, event, request_stop):
                 b = run(*options)
             self.assertNotEqual(a, b)
             run("--resume", str(b))
@@ -106,6 +108,14 @@ class TestResume(unittest.TestCase):
     def test_dqn(self):
         self.check_run(train, "DQN", ["--steps", "81", "--warmup", "32", "--capacity", "50",
                                      "--eval-interval", "0"], "update")
+
+    def test_dqn_large(self):
+        model = large.large_network(4)
+        self.assertEqual([layer.out_channels for layer in model if isinstance(layer, torch.nn.Conv2d)],
+                         [64, 128, 128])
+        self.assertEqual(model[-3].out_features, 512)
+        self.check_run(large, "DQN_Large", ["--steps", "48", "--warmup", "32", "--capacity", "50",
+                                           "--eval-interval", "0"], "update", trainer=train)
 
     def test_ppo(self):
         self.check_run(ppo, "PPO", ["--steps", "64", "--envs", "2", "--horizon", "16",

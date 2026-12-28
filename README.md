@@ -1,6 +1,6 @@
 # Atari Breakout · DQN과 PPO
 
-DQN 코드는 `DQN/`, PPO 코드는 `PPO/`에 있습니다. 공통 환경과 전처리는 `atari.py`, 평가와 화면 출력은 `playback.py`, 저장과 재개는 `runtime.py`에서 관리합니다.
+DQN 코드는 `DQN/`, CNN 확장 모델은 `DQN_Large/`, PPO 코드는 `PPO/`에 있습니다. 공통 환경과 전처리는 `atari.py`, 평가와 화면 출력은 `playback.py`, 저장과 재개는 `runtime.py`에서 관리합니다.
 
 저장소 루트에서 모든 명령을 실행합니다. 학습 결과는 알고리즘별로 분리됩니다. 두 모델은 같은 Atari 전처리를 사용하며 가중치 형식은 서로 다릅니다.
 
@@ -44,12 +44,17 @@ python -c "import torch,platform; print(platform.machine(), torch.__version__, t
 
 ```bash
 python -m DQN.train --device mps
+python -m DQN_Large.train --device mps
 python -m PPO.train --device mps
 ```
 
+**DQN_Large**는 DQN의 CNN 채널만 32·64·64에서 64·128·128로 확장합니다. FC 출력은 512로 유지하며, 마지막 CNN의 출력에 맞춰 FC 입력은 6,272로 늘어납니다. DQN의 학습·평가·저장 코드를 공유하며 기본 목표도 1억 스텝입니다. 10억 스텝을 목표로 할 경우 시작 명령에 `--steps 1000000000`을 추가하세요.
+
+모델 구조가 다르므로 처음에는 새 학습을 시작하세요. 기존 DQN과 DQN_Large의 가중치와 재개 폴더는 서로 호환되지 않습니다. 각 모델의 결과는 별도 폴더에 저장됩니다.
+
 중단하려면 **Ctrl+C를 한 번 누르고** `saved step=... resume=...`가 출력된 뒤 종료될 때까지 기다립니다. DQN은 현재 스텝, PPO는 현재 롤아웃과 최적화를 마치고 저장합니다. 검증 중 중단하면 해당 검증의 일부 결과로 최고 기록을 갱신하지 않습니다.
 
-| 파일 | DQN/runs/RUN_ID 또는 PPO/runs/RUN_ID 안의 내용 |
+| 파일 | DQN/runs/RUN_ID, DQN_Large/runs/RUN_ID 또는 PPO/runs/RUN_ID 안의 내용 |
 |---|---|
 | resume.sqlite | 이어서 학습할 때 필요한 상태. 한 실행에서 같은 파일을 갱신 |
 | latest.pt | 마지막 저장 시점의 평가용 가중치 |
@@ -63,6 +68,7 @@ python -m PPO.train --device mps
 
 ```bash
 python -m DQN.train --device mps --resume DQN/runs/RUN_ID
+python -m DQN_Large.train --device mps --resume DQN_Large/runs/RUN_ID
 python -m PPO.train --device mps --resume PPO/runs/RUN_ID
 ```
 
@@ -73,7 +79,7 @@ python -m PPO.train --device mps --resume PPO/runs/RUN_ID
 - DQN 재개 시 기본적으로 저장된 목표를 유지합니다. 기존 5천만 스텝 실행을 누적 1억 스텝까지 연장하려면 재개 명령에 `--steps 100000000`을 추가하세요. 다음 저장부터 변경한 목표가 유지됩니다. PPO 재개 시 기존 목표와 학습 일정을 유지합니다. `--weights`는 DQN 가중치로 새 학습을 시작할 때만 사용합니다. 이전 8채널 가중치는 현재 4채널 모델과 호환되지 않습니다.
 
 ```bash
-tensorboard --logdir_spec DQN:DQN/runs,PPO:PPO/runs
+tensorboard --logdir_spec DQN:DQN/runs,DQN_Large:DQN_Large/runs,PPO:PPO/runs
 ```
 
 ## 3. Nature DQN
@@ -111,8 +117,10 @@ DQN·PPO 렌더링과 직접 플레이는 시간 제한 없이 게임 종료 또
 
 ```bash
 python -m DQN.evaluate --weights DQN/runs/RUN_ID/best.pt --device mps --episodes 30 --seed 1000
+python -m DQN_Large.evaluate --weights DQN_Large/runs/RUN_ID/best.pt --device mps --episodes 30 --seed 1000
 python -m PPO.evaluate --weights PPO/runs/RUN_ID/best.pt --device mps --episodes 30 --seed 1000
 python -m DQN.evaluate --weights DQN/runs/RUN_ID/latest.pt --render --episodes 1
+python -m DQN_Large.evaluate --weights DQN_Large/runs/RUN_ID/latest.pt --render --episodes 1
 python -m PPO.evaluate --weights PPO/runs/RUN_ID/latest.pt --render --episodes 1
 python -m DQN.evaluate --human --episodes 1
 ```

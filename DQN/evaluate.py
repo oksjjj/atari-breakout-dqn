@@ -4,11 +4,11 @@ from pathlib import Path
 import numpy as np
 import torch
 
-from atari import EVAL_EPISODES, EVAL_SEED, device_for
+from atari import EVAL_EPISODES, EVAL_SEED, device_for, network
 from playback import DQN_POLICY, play
 
 
-def evaluate(weights, device, episodes, seed, render=False, human=False):
+def evaluate(weights, device, episodes, seed, render=False, human=False, *, build_network=network):
     """화면 표시 여부와 관계없이 동일한 평가 정책을 사용한다."""
     policy = "human" if human else "random"
     if weights is not None and not human:
@@ -17,6 +17,7 @@ def evaluate(weights, device, episodes, seed, render=False, human=False):
     raw_scores = [] if render or human else None
     remaining_lives = [] if render or human else None
     scores = play(None, device, seed, episodes=episodes, render=render, weights=weights,
+                  build_network=build_network,
                   human=human, raw_scores=raw_scores, remaining_lives=remaining_lives)
     if scores:
         if render or human:
@@ -26,7 +27,7 @@ def evaluate(weights, device, episodes, seed, render=False, human=False):
     return scores
 
 
-if __name__ == "__main__":
+def main(*, build_network=network):
     parser = argparse.ArgumentParser()
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--human", action="store_true", help="직접 플레이 (← → 이동, Space 발사, Esc 종료)")
@@ -54,4 +55,9 @@ if __name__ == "__main__":
         else:
             args.seed = EVAL_SEED
     device = torch.device("cpu") if args.human else device_for(args.device)
-    evaluate(args.weights, device, args.episodes, args.seed, args.render, human=args.human)
+    evaluate(args.weights, device, args.episodes, args.seed, args.render, human=args.human,
+             build_network=build_network)
+
+
+if __name__ == "__main__":
+    main()
