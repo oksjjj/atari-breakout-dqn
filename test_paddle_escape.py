@@ -35,9 +35,10 @@ class TestPaddleEscape(unittest.TestCase):
         offsets = []
         for _ in range(2):
             ale.restoreSystemState(snapshot)
-            for _ in range(8):
+            for frame in range(8):
                 ram = ale.getRAM()
-                move = escape.choose(live, 0)
+                if frame % 4 == 0:
+                    move = escape.choose(live, 0)
                 np.testing.assert_array_equal(ale.getRAM(), ram)
                 ale.act(actions[move])
                 if ale.getRAM()[101] < ram[101]:
@@ -63,50 +64,30 @@ class TestPaddleEscape(unittest.TestCase):
         self.assertEqual([escape.choose(live, 0) for _ in range(3)], [3, 3, 0])
         self.assertEqual([c.args for c in rng.integers.call_args_list], [(2,)] * 3)
 
-    def test_frame_control_preserves_observation_interval(self):
+    def test_plans_cover_three_steps(self):
+        from paddle_escape import movements, contact
+        plans = set(movements(0))
+        self.assertEqual(len(plans), 27)
+        ale = Mock()
+        ale.getRAM.return_value = [1] * 128
+        ale.game_over.return_value = False
+        self.assertIsNone(contact(ale, range(4), (2, 0, 3), 4))
+        self.assertEqual([c.args[0] for c in ale.act.call_args_list], [2]*4 + [0]*4 + [3]*4)
+
+    def test_score_keeps_four_frame_interval(self):
         from atari import environment
 
         with environment() as live:
             live.reset(seed=17)
-            previous = list(live.history)
-            control = Mock()
-            control.choose.side_effect = [2, 0, 3, 0]
-            with patch.object(live, "_advance", wraps=live._advance) as advance:
-                live.step(2, frame_control=control)
-                self.assertEqual([c.args[0] for c in advance.call_args_list], [2, 0, 3, 0])
-            for old, new in zip(previous[1:], live.history):
-                self.assertIs(old, new)
-
-    def test_escape_score_restarts_greedy_immediately(self):
-        from atari import environment
-        from playback import play
-
-        from unittest.mock import MagicMock
-        for hit in range(1, 5):
-            with environment() as live:
-                with self.subTest(hit=hit):
-                    live.reset(seed=17)
-                    info = live.info
-                    control = Mock()
-                    control.choose.return_value = 3
-                    # 점수 직후의 관측을 다음 정책 입력으로 전달하는지 확인한다.
-                    states = [object(), object(), object()]
-                    frames = [(0, False, False, info)] * 4
-                    frames += [(0, False, False, info)] * (hit - 1)
-                    frames += [(1, False, False, info)] + [(0, False, False, info)] * 4
-                    with (
-                        patch("playback.STALL_STEPS", 1),
-                        patch("playback.environment", side_effect=[MagicMock(__enter__=Mock(return_value=live)), MagicMock()]),
-                        patch("playback.PaddleEscape", return_value=control),
-                        patch("playback.select_action", side_effect=[0, 0, 2]) as select,
-                        patch.object(live, "reset", return_value=(None, info)),
-                        patch.object(live, "_advance", side_effect=frames) as advance,
-                        patch.object(live, "_observation", side_effect=states),
-                    ):
-                        play(object(), "cpu", 17, step_budget=3)
-                    self.assertIs(select.call_args_list[2].args[1], states[1])
-                    self.assertEqual([c.args[0] for c in advance.call_args_list],
-                                     [0] * 4 + [3] * hit + [2] * 4)
+            for hit in range(4):
+                control = Mock()
+                control.choose.return_value = 3
+                frames = [(int(i == hit), False, False, live.info) for i in range(8)]
+                with patch.object(live, "_advance", side_effect=frames) as advance:
+                    self.assertEqual(live.step(2, frame_control=control)[1], 1)
+                    live.step(2)
+                control.choose.assert_called_once_with(live, 2)
+                self.assertEqual([c.args[0] for c in advance.call_args_list], [3]*4 + [2]*4)
 
     def test_no_intervention_when_ball_is_rising(self):
         live = game()
