@@ -79,10 +79,12 @@ def game_window(env, human):
 def play(model, device, seed, episodes=None, step_budget=None,
          max_frames=EVAL_MAX_FRAMES, render=False, weights=None, human=False,
          actor=None, verbose=True, raw_scores=None, remaining_lives=None, stop=None,
-         build_network=network):
+         build_network=network, planner=None):
     """전체 게임 평가. 학습 중 검증은 스텝 예산, 최종 평가는 게임 수로 제한한다."""
     if (episodes is None) == (step_budget is None):
         raise ValueError("episodes 또는 step_budget 중 하나만 지정해야 합니다")
+    if planner and (not render or human or actor is not None or weights is None):
+        raise ValueError("MCTS requires weighted AI rendering")
     # 화면을 띄우면 ALE와 아래 플레이 루프 양쪽의 프레임 제한을 해제한다.
     if render or human:
         max_frames = None
@@ -95,6 +97,7 @@ def play(model, device, seed, episodes=None, step_budget=None,
     with (
         environment(action_repeat=repeat, max_frames=max_frames) as env,
         game_window(env, human) if render or human else nullcontext() as read_action,
+        planner(device, rng) if planner else nullcontext() as search,
     ):
         if weights is not None:
             model = build_network(env.action_space.n)
@@ -115,6 +118,8 @@ def play(model, device, seed, episodes=None, step_budget=None,
                     action = read_action()
                     if action is None:
                         return scores  # 중단한 게임은 평균에서 제외한다.
+                elif search is not None:
+                    action = search(env, model)
                 elif actor is not None:
                     action = actor(state)
                 else:
