@@ -205,7 +205,7 @@ def learn(args, env, run, stop, writer, store, data, first, build_network):
             writer.add_scalar("train/steps_per_second", speed, step)
             writer.add_scalar("train/epsilon", epsilon, step)
             writer.add_scalar("replay/fill_percent", fill, step)
-            print(f"step={step:,}{log} eps={epsilon:.3f} steps/s={speed:.1f} "
+            print(f"step={step:,}{log} eps={epsilon:.4f} steps/s={speed:.1f} "
                   f"replay={used:,}({fill:.1f}%){best_suffix}", flush=True)
         if end or step % args.save_interval == 0:
             before = monotonic()

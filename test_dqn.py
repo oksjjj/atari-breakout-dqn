@@ -144,8 +144,9 @@ class TestDQN(unittest.TestCase):
     def test_epsilon_schedule(self):
         self.assertAlmostEqual(epsilon_at(0, WARMUP), 1)
         self.assertAlmostEqual(epsilon_at(WARMUP, WARMUP), 1)
-        self.assertAlmostEqual(epsilon_at(WARMUP + EPSILON_DECAY_STEPS // 2, WARMUP), 0.55)
-        self.assertAlmostEqual(epsilon_at(WARMUP + EPSILON_DECAY_STEPS, WARMUP), 0.1)
+        self.assertAlmostEqual(epsilon_at(WARMUP + EPSILON_DECAY_STEPS // 2, WARMUP), 0.50005)
+        self.assertAlmostEqual(epsilon_at(WARMUP + EPSILON_DECAY_STEPS, WARMUP), 0.0001)
+        self.assertEqual(epsilon_at(34_750_000, WARMUP), 0.0001)
 
     def test_replay_zero_pads_and_clips_rewards_without_crossing_lives(self):
         def frame(value):
