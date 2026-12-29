@@ -28,11 +28,12 @@ class TestPaddleEscape(unittest.TestCase):
             if i >= 57:
                 live.raw.append(ale.getScreenRGB().copy())
         rng = Mock()
-        rng.integers.side_effect = [0, 1]
+        rng.integers.side_effect = [0, 0, 0, 1, 0, 0]
         escape = PaddleEscape(game(), rng)
         snapshot = ale.cloneSystemState()
         lives = ale.lives()
         offsets = []
+        directions = []
         for _ in range(2):
             ale.restoreSystemState(snapshot)
             for _ in range(8):
@@ -41,6 +42,7 @@ class TestPaddleEscape(unittest.TestCase):
                 np.testing.assert_array_equal(ale.getRAM(), ram)
                 ale.act(actions[move])
                 if ale.getRAM()[101] < ram[101]:
+                    directions.append(int(ale.getRAM()[99]) - int(ram[99]))
                     offsets.append(int(ram[99]) - int(ram[72]))
                     break
             for _ in range(12):
@@ -49,19 +51,31 @@ class TestPaddleEscape(unittest.TestCase):
             self.assertLess(int(ale.getRAM()[101]), 170)
         self.assertEqual(len(offsets), 2)
         self.assertNotEqual(*offsets)
+        self.assertLess(directions[0] * directions[1], 0)
 
-    @patch("paddle_escape.ball_row", side_effect=[178, 179] * 3)
-    @patch("paddle_escape.movements", return_value=[(0,), (2,), (3,), (2,)])
+    @patch("paddle_escape.ball_row", side_effect=[178, 179] * 4)
+    @patch("paddle_escape.movements", return_value=[(0,), (2,), (3,), (2,), (3,), (0,)])
     @patch("paddle_escape.contact")
-    def test_uniform_positions(self, contact, movements, row):
+    def test_uniform_direction_angle_and_position(self, contact, movements, row):
         live = game()
         live.raw = [None, None]
         rng = Mock()
-        rng.integers.side_effect = [1, 1, 0]
+        rng.integers.side_effect = [0, 0, 1, 0, 0, 1, 0, 1, 0, 1, 0, 0]
         escape = PaddleEscape(game(), rng)
-        contact.side_effect = [(10, 1), (10, 1), (20, 1), None] * 3
-        self.assertEqual([escape.choose(live, 0) for _ in range(3)], [3, 3, 0])
-        self.assertEqual([c.args for c in rng.integers.call_args_list], [(2,)] * 3)
+        # 첫 위치가 중복되고 왼쪽 후보가 많아도 방향은 두 개로만 추첨한다.
+        contact.side_effect = [(-1, 1, 10, 1), (-1, 1, 20, 1), (-1, 1, 10, 1),
+                               (-1, 2, 10, 1), (1, 1, 30, 1), None] * 4
+        self.assertEqual([escape.choose(live, 0) for _ in range(4)], [2, 2, 2, 3])
+        self.assertEqual([c.args[0] for c in rng.integers.call_args_list],
+                         [2, 2, 2, 2, 2, 2, 2, 2, 1, 2, 1, 1])
+
+    def test_reflection_near_wall(self):
+        from paddle_escape import reflection
+        ale = Mock()
+        ale.getRAM.side_effect = [{99: x, 101: y} for x, y in
+                                  [(12, 19), (14, 18), (12, 17), (10, 16)]]
+        self.assertEqual(reflection(ale, 0, 10, 20), (1, 2))
+        self.assertEqual(ale.act.call_count, 3)
 
     def test_frame_control_preserves_observation_interval(self):
         from atari import environment

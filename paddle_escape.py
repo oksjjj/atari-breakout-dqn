@@ -1,5 +1,6 @@
 """Breakout 전용 무득점 탈출. 실제 게임과 분리한 ALE에서 패들 충돌을 확인한다."""
 from collections import deque
+from fractions import Fraction
 
 import numpy as np
 
@@ -22,8 +23,27 @@ def movements(noop):
                 yield (noop,) * start + (direction,) * (end - start) + (noop,) * (LOOKAHEAD - end)
 
 
+def reflection(ale, noop, x, y):
+    """충돌 프레임부터 4프레임의 수평/수직 이동량으로 반사각을 구분한다."""
+    direction = horizontal = vertical = 0
+    for i in range(4):
+        if i:
+            ale.act(noop)
+        ram = ale.getRAM()
+        nx, ny = int(ram[99]), int(ram[101])
+        dx = nx - x
+        # 가까운 벽에서 다시 튕겨도 최초 방향과 누적 이동 거리를 사용한다.
+        if not direction and dx:
+            direction = 1 if dx > 0 else -1
+        horizontal += abs(dx)
+        vertical += abs(ny - y)
+        x, y = nx, ny
+    # 첫 프레임에 y가 감소한 경우에만 호출하므로 분모는 양수다.
+    return direction, Fraction(horizontal, vertical)
+
+
 def contact(ale, actions, plan):
-    """반사 직전의 공과 패들 사이 상대 위치 및 필요한 프레임 수를 반환한다."""
+    """반사 방향, 기울기, 상대 충돌 위치와 실제 제어에 필요한 프레임 수를 반환한다."""
     lives = ale.lives()
     ram = ale.getRAM()
     for count, move in enumerate(plan, 1):
@@ -34,7 +54,8 @@ def contact(ale, actions, plan):
         if not ram[101] or ale.lives() != lives or ale.game_over():
             return None
         if int(ram[101]) < y:
-            return x - paddle, count
+            direction, slope = reflection(ale, actions[0], x, y)
+            return direction, slope, x - paddle, count
     return None
 
 
@@ -57,17 +78,24 @@ class PaddleEscape:
             return greedy
 
         snapshot = env.env.unwrapped.ale.cloneSystemState()
-        positions = {}
+        directions = {}
         for plan in movements(env.noop):
             self.ale.restoreSystemState(snapshot)
             hit = contact(self.ale, self.actions, plan)
             if hit is not None:
-                offset, count = hit
+                direction, slope, offset, count = hit
+                angles = directions.setdefault(direction, {})
+                positions = angles.setdefault(slope, {})
                 positions.setdefault(offset, plan[:count])
 
-        if not positions:
+        if not directions:
             return greedy
-        # 같은 충돌 위치를 만드는 움직임이 많아도 위치별 확률은 동일하다.
-        plans = tuple(positions.values())
-        self.pending.extend(plans[int(self.rng.integers(len(plans)))])
+        # 후보가 많은 방향이나 각도에 확률이 쏠리지 않도록 세 단계로 추첨한다.
+        angles = self._sample(directions)
+        positions = self._sample(angles)
+        self.pending.extend(self._sample(positions))
         return self.pending.popleft()
+
+    def _sample(self, groups):
+        options = tuple(groups.values())
+        return options[int(self.rng.integers(len(options)))]

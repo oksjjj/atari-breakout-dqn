@@ -10,7 +10,7 @@ from paddle_escape import PaddleEscape
 
 # 6초 무득점이면 다음 패들 충돌에서 반사 경로를 바꾼다.
 STALL_STEPS = 90
-DQN_POLICY = "random_contact_frame_6s_replan_on_score_train_serve"
+DQN_POLICY = "random_direction_angle_contact_frame_6s_replan_on_score_train_serve"
 
 
 class WindowClosed(Exception):
