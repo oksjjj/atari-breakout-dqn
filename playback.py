@@ -1,4 +1,5 @@
 from contextlib import contextmanager, nullcontext
+from time import perf_counter, sleep
 
 import numpy as np
 import torch
@@ -16,8 +17,35 @@ class WindowClosed(Exception):
     """사용자가 평가 창을 닫았다."""
 
 
+class FrameQueue:
+    """직전 행동의 프레임을 표시하는 동안 다음 행동을 탐색한다."""
+
+    def __init__(self, draw):
+        self.draw = draw
+        self.frames = []
+        self.next_frame = None
+
+    def deadline(self):
+        now = perf_counter()
+        if self.next_frame is None:
+            self.next_frame = now
+        # 실제 환경 진행과 화면 갱신에 12ms를 남긴다.
+        return self.next_frame + len(self.frames) / 60 - 0.012
+
+    def flush(self):
+        for rgb in self.frames:
+            if self.next_frame is None:
+                self.next_frame = perf_counter()
+            sleep(max(0, self.next_frame - perf_counter()))
+            if self.draw(rgb) is None:
+                raise WindowClosed
+            # 짧은 지연은 다음 프레임에서 보정하고 긴 정지는 따라잡지 않는다.
+            self.next_frame = max(self.next_frame + 1 / 60, perf_counter() - 0.05)
+        self.frames.clear()
+
+
 @contextmanager
-def game_window(env, human):
+def game_window(env, human, buffered=False):
     """직접 플레이와 AI 관찰에 같은 원본 RGB 화면을 사용한다."""
     import gymnasium as gym
     import pygame
@@ -34,7 +62,8 @@ def game_window(env, human):
             frame = pygame.surfarray.make_surface(rgb.swapaxes(0, 1))
             pygame.transform.scale(frame, screen.get_size(), screen)
             pygame.display.flip()
-            clock.tick(60)
+            if not buffered:
+                clock.tick(60)
             fire = False
             for event in pygame.event.get():
                 if event.type == pygame.QUIT:
@@ -57,23 +86,34 @@ def game_window(env, human):
             yield lambda: draw(env.raw[-1])
         else:
             # 행동 반복 중에도 모든 원본 프레임을 초당 60장으로 표시한다.
+            queue = FrameQueue(draw) if buffered else None
+
             class Viewer(gym.Wrapper):
                 def step(self, action):
                     result = self.env.step(action)
-                    if draw(result[0]) is None:
+                    if buffered:
+                        queue.frames.append(result[0].copy())
+                    elif draw(result[0]) is None:
                         raise WindowClosed
                     return result
 
             original = env.env
             env.env = Viewer(original)
             try:
-                yield None
+                yield queue
             finally:
                 env.env = original
     except WindowClosed:
         pass  # 중단한 게임은 완료 점수에 포함하지 않는다.
     finally:
         pygame.display.quit()
+
+
+def planned_action(search, env, model, frames, scoreless, rng):
+    if scoreless >= STALL_STEPS and rng.random() < EVAL_EPSILON:
+        frames.flush()
+        return int(rng.integers(env.action_space.n))
+    return search(env, model, frames)
 
 
 def play(model, device, seed, episodes=None, step_budget=None,
@@ -96,7 +136,7 @@ def play(model, device, seed, episodes=None, step_budget=None,
     total_steps = 0
     with (
         environment(action_repeat=repeat, max_frames=max_frames) as env,
-        game_window(env, human) if render or human else nullcontext() as read_action,
+        game_window(env, human, buffered=bool(planner)) if render or human else nullcontext() as read_action,
         planner(device, rng) if planner else nullcontext() as search,
     ):
         if weights is not None:
@@ -119,7 +159,7 @@ def play(model, device, seed, episodes=None, step_budget=None,
                     if action is None:
                         return scores  # 중단한 게임은 평균에서 제외한다.
                 elif search is not None:
-                    action = search(env, model)
+                    action = planned_action(search, env, model, read_action, scoreless, rng)
                 elif actor is not None:
                     action = actor(state)
                 else:
@@ -139,6 +179,8 @@ def play(model, device, seed, episodes=None, step_budget=None,
                         scoreless += 1
                 info = new_info
                 if done or timeout or (max_frames is not None and steps * repeat >= max_frames):
+                    if search is not None:
+                        read_action.flush()
                     if raw_scores is not None:
                         raw_scores.append(score)
                     if remaining_lives is not None:

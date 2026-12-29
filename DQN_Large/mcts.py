@@ -1,4 +1,6 @@
 """렌더링 전용 UCT 탐색. 실제 게임에는 루트에서 선택한 행동만 적용한다."""
+from concurrent.futures import ThreadPoolExecutor
+from time import perf_counter
 from contextlib import contextmanager
 from dataclasses import dataclass, field
 from math import log, sqrt
@@ -36,10 +38,13 @@ def restore(sim, snapshot):
 
 
 @torch.no_grad()
-def choose(env, sim, model, device, rng, simulations=32, depth=16):
+def choose(env, sim, model, device, rng, simulations=32, depth=16, deadline=None):
     root = Node(capture(env))
     actions = range(env.action_space.n)
     for _ in range(simulations):
+        # 모든 루트 행동을 한 번씩 비교한 뒤 남은 시간만큼 UCT를 확장한다.
+        if deadline is not None and root.visits >= len(actions) and perf_counter() >= deadline:
+            break
         node = root
         path = []
         value = 0.0
@@ -80,6 +85,14 @@ def choose(env, sim, model, device, rng, simulations=32, depth=16):
 @contextmanager
 def search_policy(device, rng):
     # training=True는 생명 손실 시 자동 재발사를 막는다. 가중치 갱신은 없다.
-    with environment(training=True) as sim:
+    with environment(training=True) as sim, ThreadPoolExecutor(max_workers=1) as worker:
         sim.reset(seed=0)
-        yield lambda env, model: choose(env, sim, model, device, rng)
+
+        def search(env, model, frames):
+            # 메인 스레드는 표시만 담당하며, 탐색이 끝날 때까지 원본 ALE를 진행하지 않는다.
+            result = worker.submit(choose, env, sim, model, device, rng,
+                                   deadline=frames.deadline())
+            frames.flush()
+            return result.result()
+
+        yield search

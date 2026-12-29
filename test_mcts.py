@@ -24,3 +24,16 @@ class RenderSearchTest(unittest.TestCase):
             np.testing.assert_array_equal(expected[0], actual[0])
             self.assertEqual(expected[1:], actual[1:])
             self.assertEqual(live.episode_score, sim.episode_score)
+
+    def test_stall_exploration(self):
+        from unittest.mock import Mock
+        from playback import planned_action
+
+        search, env, frames, rng = Mock(return_value=2), Mock(), Mock(), Mock()
+        rng.random.side_effect = [0.09, 0.10]
+        rng.integers.return_value = 3
+        env.action_space.n = 4
+        for steps, expected in [(224, 2), (225, 3), (226, 2), (0, 2)]:
+            self.assertEqual(planned_action(search, env, None, frames, steps, rng), expected)
+        frames.flush.assert_called_once()
+        rng.integers.assert_called_once_with(4)
