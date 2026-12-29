@@ -1,15 +1,16 @@
-from contextlib import contextmanager, nullcontext
+from contextlib import ExitStack, contextmanager, nullcontext
 
 import numpy as np
 import torch
 
-from atari import (ACTION_REPEAT, EVAL_EPSILON, EVAL_MAX_FRAMES, RANDOM_ACTION_REPEAT,
+from atari import (ACTION_REPEAT, EVAL_MAX_FRAMES, RANDOM_ACTION_REPEAT,
                    environment, network, select_action)
+from paddle_escape import PaddleEscape
 
 
-# 약 15초간 무득점이면 다음 행동부터 탐색한다.
-STALL_STEPS = 225
-DQN_POLICY = "conditional_epsilon_greedy_15s_train_serve"
+# 6초 무득점이면 다음 패들 충돌에서 반사 경로를 바꾼다.
+STALL_STEPS = 90
+DQN_POLICY = "paddle_escape_6s_train_serve"
 
 
 class WindowClosed(Exception):
@@ -92,7 +93,9 @@ def play(model, device, seed, episodes=None, step_budget=None,
         repeat = 1
     rng = np.random.default_rng(seed)
     total_steps = 0
+    simulator = None
     with (
+        ExitStack() as resources,
         environment(action_repeat=repeat, max_frames=max_frames) as env,
         game_window(env, human) if render or human else nullcontext() as read_action,
     ):
@@ -108,6 +111,7 @@ def play(model, device, seed, episodes=None, step_budget=None,
             score = 0.0
             steps = 0
             scoreless = 0
+            escape = None
             while True:
                 if stop is not None and stop.requested:
                     return scores
@@ -118,8 +122,14 @@ def play(model, device, seed, episodes=None, step_budget=None,
                 elif actor is not None:
                     action = actor(state)
                 else:
-                    epsilon = EVAL_EPSILON if scoreless >= STALL_STEPS else 0.0
-                    action = select_action(model, state, device, epsilon, rng, env.action_space.n)
+                    action = select_action(model, state, device, 0.0, rng, env.action_space.n)
+                    if dqn and scoreless >= STALL_STEPS:
+                        if simulator is None:
+                            simulator = resources.enter_context(environment())
+                            simulator.reset(seed=0)
+                        if escape is None:
+                            escape = PaddleEscape(simulator)
+                        action = escape.choose(env, action)
                 if dqn:
                     state, reward, done, timeout, new_info = env.step(action, match_training_serve=True)
                 else:
@@ -130,6 +140,7 @@ def play(model, device, seed, episodes=None, step_budget=None,
                 if dqn:
                     if reward > 0 or new_info["lives"] < info["lives"]:
                         scoreless = 0
+                        escape = None
                     else:
                         scoreless += 1
                 info = new_info
