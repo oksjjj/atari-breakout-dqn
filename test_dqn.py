@@ -163,6 +163,32 @@ class TestDQN(unittest.TestCase):
         self.assertEqual(replay.valid[:5].tolist(), [True, True, False, True, True])
         self.assertEqual(replay.terminal[:5].tolist(), [False, True, False, False, False])
 
+    def test_escape_splits_replay_without_false_terminal(self):
+        replay = Replay(12, np.random.default_rng(1))
+
+        def state(n):
+            return np.stack([np.full((84, 84), i, np.uint8) for i in range(n-3, n+1)])
+
+        for n in range(4, 14):
+            replay.add(state(n), 2, 0, state(n+1), False)
+        replay.begin_escape(state(14))
+        replay.end_escape(state(50))
+        replay.add(state(50), 3, 0, state(51), False)
+        replay.add(state(51), 0, 0, state(52), False)
+        np.testing.assert_array_equal(replay._stack(np.array([9, 10, 14, 15])),
+                                      [state(13), state(14), state(50), state(51)])
+        self.assertFalse(replay.terminal[9])
+        self.assertFalse(set(replay._draw(256)) & {10, 11, 12, 13})
+
+    def test_escape_life_loss_starts_zero_padded_history(self):
+        replay = Replay(20)
+        state = np.ones((4, 84, 84), np.uint8)
+        replay.add(state, 0, 0, state, False)
+        replay.begin_escape(state)
+        # 개입 중 생명을 잃으면 이력을 이어 붙이지 않고 새 서브부터 저장한다.
+        replay.add(state * 2, 3, 0, state, False)
+        self.assertEqual(replay._stack(np.array([2]))[0, :, 0, 0].tolist(), [0, 0, 0, 2])
+
     def test_replay_wraparound_samples_valid_history_and_next_state(self):
         replay = Replay(10, np.random.default_rng(1))
         for i in range(20):
