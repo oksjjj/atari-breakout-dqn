@@ -44,6 +44,25 @@ class TestDQN(unittest.TestCase):
                           if c.args[0] == 3], [91, 92, 183])
         self.assertEqual(escape.call_count, 2)
 
+    @patch("playback.select_action", return_value=2)
+    @patch("playback.environment")
+    @patch("playback.PaddleEscape")
+    def test_minute_without_score(self, escape, environment, select):
+        from playback import play
+        escape.return_value.choose.return_value = 3
+        env = environment.return_value.__enter__.return_value
+        env.reset.return_value = (None, {"lives": 5})
+        # 첫 구간은 득점, 두 번째 구간은 생명 손실로 초기화한다.
+        env.step.side_effect = [
+            (None, int(i == 902), i == 1805, False, {"lives": 5 if i < 1804 else 4})
+            for i in range(1, 1806)
+        ]
+        play(object(), "cpu", 1, episodes=1, verbose=False)
+        self.assertEqual([c.args[3] for c in select.call_args_list],
+                         ([0.0] * 900 + [0.1] * 2) * 2 + [0.0])
+        self.assertEqual([c.args[0] for c in env.step.call_args_list],
+                         ([2] * 90 + [3] * 810 + [2] * 2) * 2 + [2])
+
     @patch("atari.MAX_NOOPS", 1)
     @patch("atari.preprocess", side_effect=lambda frame: frame[:, :, 0])
     def test_eval_serve_matches_training(self, preprocess):
