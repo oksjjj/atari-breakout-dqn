@@ -117,11 +117,9 @@ class AtariEnvironment:
         reward_sum = 0.0
         previous_lives = self.info["lives"]
         for _ in range(self.action_repeat):
-            # 탈출 중에는 매 프레임 행동을 선택하되 관측 스택은 기존 주기로 갱신한다.
+            # 탈출 중에는 매 프레임 패들을 제어한다.
             move = frame_control.choose(self, action) if frame_control is not None else action
             reward, done, timeout, info = self._advance(move)
-            if reward > 0:
-                frame_control = None
             reward_sum += reward
             if done or timeout:
                 break
@@ -136,6 +134,9 @@ class AtariEnvironment:
                         # 평가 시간 제한에 도달하면 새 게임으로 넘어가지 않는다.
                         if done or timeout:
                             break
+                break
+            # 탈출 득점 직후 관측을 반환해 다음 프레임부터 새 Greedy 행동을 적용한다.
+            if frame_control is not None and reward > 0:
                 break
         return self._observation(), reward_sum, done, timeout, info
 

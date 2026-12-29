@@ -77,6 +77,37 @@ class TestPaddleEscape(unittest.TestCase):
             for old, new in zip(previous[1:], live.history):
                 self.assertIs(old, new)
 
+    def test_escape_score_restarts_greedy_immediately(self):
+        from atari import environment
+        from playback import play
+
+        from unittest.mock import MagicMock
+        for hit in range(1, 5):
+            with environment() as live:
+                with self.subTest(hit=hit):
+                    live.reset(seed=17)
+                    info = live.info
+                    control = Mock()
+                    control.choose.return_value = 3
+                    # 점수 직후의 관측을 다음 정책 입력으로 전달하는지 확인한다.
+                    states = [object(), object(), object()]
+                    frames = [(0, False, False, info)] * 4
+                    frames += [(0, False, False, info)] * (hit - 1)
+                    frames += [(1, False, False, info)] + [(0, False, False, info)] * 4
+                    with (
+                        patch("playback.STALL_STEPS", 1),
+                        patch("playback.environment", side_effect=[MagicMock(__enter__=Mock(return_value=live)), MagicMock()]),
+                        patch("playback.PaddleEscape", return_value=control),
+                        patch("playback.select_action", side_effect=[0, 0, 2]) as select,
+                        patch.object(live, "reset", return_value=(None, info)),
+                        patch.object(live, "_advance", side_effect=frames) as advance,
+                        patch.object(live, "_observation", side_effect=states),
+                    ):
+                        play(object(), "cpu", 17, step_budget=3)
+                    self.assertIs(select.call_args_list[2].args[1], states[1])
+                    self.assertEqual([c.args[0] for c in advance.call_args_list],
+                                     [0] * 4 + [3] * hit + [2] * 4)
+
     def test_no_intervention_when_ball_is_rising(self):
         live = game()
         for y in (175, 173):
