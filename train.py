@@ -1,4 +1,4 @@
-"""Nature DQN 학습. python -m DQN.train --resume DQN/runs/RUN_ID"""
+"""DQN_Large 학습. python -m train --resume runs/RUN_ID"""
 import argparse
 from collections import deque
 from contextlib import closing
@@ -9,17 +9,18 @@ import numpy as np
 import torch
 from torch.utils.tensorboard import SummaryWriter
 
-from . import config as cfg
-from .dqn import CenteredRMSprop, Replay, epsilon_at, td_values, update
+import config as cfg
+from dqn import CenteredRMSprop, Replay, epsilon_at, td_values, update
 from atari import CLEAR_SCORE, EVAL_SEED, HISTORY_LENGTH, device_for, environment, network, select_action
 from playback import DQN_POLICY, play
 from runtime import best_fields, restore_best_step
 from runtime import Checkpoint, capture, compact, expand, restore, save_snapshot, session
 
 
-def train(args, *, algorithm="DQN", build_network=network):
-    with session(algorithm, args.resume) as (run, stop):
-        store = Checkpoint(run, algorithm)
+def train(args, *, build_network=network):
+    with session(args.resume) as (run, stop):
+        # 이전 실행의 resume.sqlite에 저장된 모델 식별자를 유지한다.
+        store = Checkpoint(run, "DQN_Large")
         with closing(store.db), environment(training=True) as env:
             data = store.load() if args.resume else None
             if data:

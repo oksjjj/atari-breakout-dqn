@@ -3,7 +3,7 @@ import torch
 from torch import nn
 
 from atari import HISTORY_LENGTH, SCREEN_SIZE, pixels
-from .config import DISCOUNT, EPSILON_DECAY_STEPS, EPSILON_END, REPLAY_BUFFER_SIZE, TD_CLIP
+from config import DISCOUNT, EPSILON_DECAY_STEPS, EPSILON_END, REPLAY_BUFFER_SIZE, TD_CLIP
 
 
 class CenteredRMSprop(torch.optim.Optimizer):

@@ -4,8 +4,8 @@ from unittest.mock import MagicMock, call, patch
 import numpy as np
 import torch
 
-from .config import RMSPROP_LR, DISCOUNT, EPSILON_DECAY_STEPS, WARMUP
-from .dqn import Replay, CenteredRMSprop, epsilon_at, td_values, update
+from config import RMSPROP_LR, DISCOUNT, EPSILON_DECAY_STEPS, WARMUP
+from dqn import Replay, CenteredRMSprop, epsilon_at, td_values, update
 from atari import HISTORY_LENGTH, AtariEnvironment, device_for, environment, network
 
 

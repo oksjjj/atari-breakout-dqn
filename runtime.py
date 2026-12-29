@@ -72,13 +72,13 @@ class Stop:
 
 
 @contextmanager
-def session(algorithm, resume):
+def session(resume):
     if resume:
         run = Path(resume)
         if not (run / "resume.sqlite").is_file():
             raise FileNotFoundError(f"재개 파일이 없습니다: {run}/resume.sqlite")
     else:
-        run = Path(algorithm) / "runs" / datetime.now().strftime("%Y%m%d-%H%M%S-%f")
+        run = Path("runs") / datetime.now().strftime("%Y%m%d-%H%M%S-%f")
         run.mkdir(parents=True)
     stop = Stop()
     old = {s: signal.signal(s, stop) for s in (signal.SIGINT, signal.SIGTERM)}

@@ -80,7 +80,7 @@ class AtariEnvironment:
         count = 1
         if random_start:
             count = int(self.rng.integers(1, MAX_NOOPS + 1)) + int(self.training or after_loss)
-        # 발사까지 환경 초기화로 처리해 PPO와 DQN이 실제로 선택한 행동만 학습한다.
+        # 발사까지 환경 초기화로 처리해 DQN이 실제로 선택한 행동만 학습한다.
         return [self.noop] * count + [self.fire]
 
     def _serve(self, random_start):
@@ -151,7 +151,7 @@ def environment(render=False, training=False, action_repeat=ACTION_REPEAT, max_f
     return AtariEnvironment(env, training, action_repeat)
 
 
-def network(actions, *, channels=(32, 64, 64)):
+def network(actions, *, channels=(64, 128, 128)):
     c1, c2, c3 = channels
     # 첫 합성곱의 padding=1은 공식 Lua 네트워크 설정을 따른다.
     return nn.Sequential(
