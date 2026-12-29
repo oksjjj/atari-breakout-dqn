@@ -36,11 +36,11 @@ def rebound(ale, actions, pair, repeat):
 
 
 class PaddleEscape:
-    def __init__(self, simulator):
+    def __init__(self, simulator, rng):
         self.ale = simulator.env.unwrapped.ale
         self.actions = self.ale.getMinimalActionSet()
         self.pending = None
-        self.tried = {}
+        self.rng = rng
 
     def choose(self, env, greedy):
         if self.pending is not None:
@@ -65,11 +65,7 @@ class PaddleEscape:
         if not routes:
             return greedy
 
-        # 충돌 지점별로 덜 시도한 경로를 우선한다. 첫 개입에서는 기본 경로를 피한다.
-        key = tuple(sorted(routes))
-        counts = self.tried.setdefault(key, {})
-        baseline = next(iter(routes))
-        path = min(routes, key=lambda p: (counts.get(p, 0), p == baseline))
-        counts[path] = counts.get(path, 0) + 1
-        action, self.pending = routes[path]
+        # 같은 반사 경로를 만드는 행동 쌍은 한 표만 갖는다. 충돌마다 독립적으로 뽑는다.
+        candidates = tuple(routes.values())
+        action, self.pending = candidates[int(self.rng.integers(len(candidates)))]
         return action

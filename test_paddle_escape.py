@@ -1,7 +1,9 @@
 import unittest
+from unittest.mock import Mock, patch
 from types import SimpleNamespace
 
 import ale_py
+import ale_py.roms
 import numpy as np
 
 from paddle_escape import PaddleEscape
@@ -25,7 +27,9 @@ class TestPaddleEscape(unittest.TestCase):
             ale.act(actions[1 if i == 1 else 2 if i >= 50 else 0])
             if i >= 57:
                 live.raw.append(ale.getScreenRGB().copy())
-        escape = PaddleEscape(game())
+        rng = Mock()
+        rng.integers.side_effect = [0, 1]
+        escape = PaddleEscape(game(), rng)
         snapshot = ale.cloneSystemState()
         lives = ale.lives()
         paths = []
@@ -43,10 +47,24 @@ class TestPaddleEscape(unittest.TestCase):
             paths.append(int(ale.getRAM()[99]))
         self.assertNotEqual(*paths)
 
+    @patch("paddle_escape.ball_row", side_effect=[170, 171] * 3)
+    @patch("paddle_escape.rebound")
+    def test_sample_unique_routes_with_replacement(self, rebound, row):
+        live = game()
+        live.raw = [None, None]
+        rng = Mock()
+        rng.integers.side_effect = [1, 1, 0]
+        escape = PaddleEscape(game(), rng)
+        # 9개 행동 쌍 중 7개는 같은 경로, 하나는 실패, 하나는 다른 경로.
+        rebound.side_effect = ([(10,)] * 7 + [None, (20,)]) * 3
+        for expected in [(3, 3), (3, 3), (0, 0)]:
+            self.assertEqual((escape.choose(live, 0), escape.choose(live, 0)), expected)
+        self.assertEqual([c.args for c in rng.integers.call_args_list], [(2,)] * 3)
+
     def test_no_intervention_when_ball_is_rising(self):
         live = game()
         for y in (175, 173):
             frame = np.zeros((210, 160, 3), dtype=np.uint8)
             frame[y, 40, 0] = 200
             live.raw.append(frame)
-        self.assertEqual(PaddleEscape(game()).choose(live, 3), 3)
+        self.assertEqual(PaddleEscape(game(), np.random.default_rng(0)).choose(live, 3), 3)
