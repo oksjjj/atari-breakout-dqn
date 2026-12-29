@@ -46,20 +46,20 @@ class TestDQN(unittest.TestCase):
     @patch("playback.select_action", return_value=2)
     @patch("playback.environment")
     @patch("playback.PaddleEscape")
-    def test_two_minutes_without_score(self, escape, environment, select):
+    def test_minute_without_score(self, escape, environment, select):
         from playback import play
         env = environment.return_value.__enter__.return_value
         env.reset.return_value = (None, {"lives": 5})
         # 첫 구간은 득점, 두 번째 구간은 생명 손실로 초기화한다.
         env.step.side_effect = [
-            (None, int(i == 1802), i == 3605, False, {"lives": 5 if i < 3604 else 4})
-            for i in range(1, 3606)
+            (None, int(i == 902), i == 1805, False, {"lives": 5 if i < 1804 else 4})
+            for i in range(1, 1806)
         ]
         play(object(), "cpu", 1, episodes=1, verbose=False)
         self.assertEqual([c.args[3] for c in select.call_args_list],
-                         ([0.0] * 1800 + [0.1] * 2) * 2 + [0.0])
+                         [0.0] * 1805)
         self.assertEqual([c.kwargs["frame_control"] is not None for c in env.step.call_args_list],
-                         ([False] * 90 + [True] * 1710 + [False] * 2) * 2 + [False])
+                         ([False] * 90 + [True] * 812) * 2 + [False])
 
     @patch("atari.MAX_NOOPS", 1)
     @patch("atari.preprocess", side_effect=lambda frame: frame[:, :, 0])
