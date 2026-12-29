@@ -28,7 +28,6 @@ class TestDQN(unittest.TestCase):
     @patch("playback.environment")
     @patch("playback.PaddleEscape")
     def test_conditional_exploration(self, escape, environment, select):
-        escape.return_value.choose.return_value = 3
         from playback import play
         env = environment.return_value.__enter__.return_value
         env.reset.return_value = (None, {"lives": 5})
@@ -41,7 +40,7 @@ class TestDQN(unittest.TestCase):
         self.assertEqual([c.args[3] for c in select.call_args_list],
                          [0.0] * 184)
         self.assertEqual([i for i, c in enumerate(env.step.call_args_list, 1)
-                          if c.args[0] == 3], [91, 92, 183])
+                          if c.kwargs["frame_control"] is not None], [91, 92, 183])
         self.assertEqual(escape.call_count, 2)
 
     @patch("playback.select_action", return_value=2)
@@ -49,7 +48,6 @@ class TestDQN(unittest.TestCase):
     @patch("playback.PaddleEscape")
     def test_minute_without_score(self, escape, environment, select):
         from playback import play
-        escape.return_value.choose.return_value = 3
         env = environment.return_value.__enter__.return_value
         env.reset.return_value = (None, {"lives": 5})
         # 첫 구간은 득점, 두 번째 구간은 생명 손실로 초기화한다.
@@ -59,9 +57,9 @@ class TestDQN(unittest.TestCase):
         ]
         play(object(), "cpu", 1, episodes=1, verbose=False)
         self.assertEqual([c.args[3] for c in select.call_args_list],
-                         ([0.0] * 900 + [0.1] * 2) * 2 + [0.0])
-        self.assertEqual([c.args[0] for c in env.step.call_args_list],
-                         ([2] * 90 + [3] * 810 + [2] * 2) * 2 + [2])
+                         [0.0] * 1805)
+        self.assertEqual([c.kwargs["frame_control"] is not None for c in env.step.call_args_list],
+                         ([False] * 90 + [True] * 812) * 2 + [False])
 
     @patch("atari.MAX_NOOPS", 1)
     @patch("atari.preprocess", side_effect=lambda frame: frame[:, :, 0])

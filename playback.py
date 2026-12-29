@@ -3,15 +3,14 @@ from contextlib import ExitStack, contextmanager, nullcontext
 import numpy as np
 import torch
 
-from atari import (ACTION_REPEAT, EVAL_EPSILON, EVAL_MAX_FRAMES, RANDOM_ACTION_REPEAT,
+from atari import (ACTION_REPEAT, EVAL_MAX_FRAMES, RANDOM_ACTION_REPEAT,
                    environment, network, select_action)
 from paddle_escape import PaddleEscape
 
 
 # 6초 무득점이면 다음 패들 충돌에서 반사 경로를 바꾼다.
 STALL_STEPS = 90
-EPSILON_STEPS = 900  # 60초 무득점 후에는 패들 개입을 중단하고 ε-greedy로 전환한다.
-DQN_POLICY = "random_paddle_escape_6s_epsilon_60s_train_serve"
+DQN_POLICY = "random_contact_frame_6s_train_serve"
 
 
 class WindowClosed(Exception):
@@ -123,17 +122,16 @@ def play(model, device, seed, episodes=None, step_budget=None,
                 elif actor is not None:
                     action = actor(state)
                 else:
-                    epsilon = EVAL_EPSILON if dqn and scoreless >= EPSILON_STEPS else 0.0
-                    action = select_action(model, state, device, epsilon, rng, env.action_space.n)
-                    if dqn and STALL_STEPS <= scoreless < EPSILON_STEPS:
+                    action = select_action(model, state, device, 0.0, rng, env.action_space.n)
+                    if dqn and scoreless >= STALL_STEPS:
                         if simulator is None:
                             simulator = resources.enter_context(environment())
                             simulator.reset(seed=0)
                         if escape is None:
                             escape = PaddleEscape(simulator, rng)
-                        action = escape.choose(env, action)
                 if dqn:
-                    state, reward, done, timeout, new_info = env.step(action, match_training_serve=True)
+                    state, reward, done, timeout, new_info = env.step(
+                        action, match_training_serve=True, frame_control=escape)
                 else:
                     state, reward, done, timeout, new_info = env.step(action)
                 score += reward

@@ -32,34 +32,50 @@ class TestPaddleEscape(unittest.TestCase):
         escape = PaddleEscape(game(), rng)
         snapshot = ale.cloneSystemState()
         lives = ale.lives()
-        paths = []
+        offsets = []
         for _ in range(2):
             ale.restoreSystemState(snapshot)
-            first = escape.choose(live, 0)
-            self.assertEqual(snapshot.serialize(), ale.cloneSystemState().serialize())
-            for action in (first, escape.choose(live, 0)):
-                for _ in range(4):
-                    ale.act(actions[action])
+            for _ in range(8):
+                ram = ale.getRAM()
+                move = escape.choose(live, 0)
+                np.testing.assert_array_equal(ale.getRAM(), ram)
+                ale.act(actions[move])
+                if ale.getRAM()[101] < ram[101]:
+                    offsets.append(int(ram[99]) - int(ram[72]))
+                    break
             for _ in range(12):
                 ale.act(actions[0])
             self.assertEqual(ale.lives(), lives)
             self.assertLess(int(ale.getRAM()[101]), 170)
-            paths.append(int(ale.getRAM()[99]))
-        self.assertNotEqual(*paths)
+        self.assertEqual(len(offsets), 2)
+        self.assertNotEqual(*offsets)
 
-    @patch("paddle_escape.ball_row", side_effect=[170, 171] * 3)
-    @patch("paddle_escape.rebound")
-    def test_sample_unique_routes_with_replacement(self, rebound, row):
+    @patch("paddle_escape.ball_row", side_effect=[178, 179] * 3)
+    @patch("paddle_escape.movements", return_value=[(0,), (2,), (3,), (2,)])
+    @patch("paddle_escape.contact")
+    def test_uniform_positions(self, contact, movements, row):
         live = game()
         live.raw = [None, None]
         rng = Mock()
         rng.integers.side_effect = [1, 1, 0]
         escape = PaddleEscape(game(), rng)
-        # 9개 행동 쌍 중 7개는 같은 경로, 하나는 실패, 하나는 다른 경로.
-        rebound.side_effect = ([(10,)] * 7 + [None, (20,)]) * 3
-        for expected in [(3, 3), (3, 3), (0, 0)]:
-            self.assertEqual((escape.choose(live, 0), escape.choose(live, 0)), expected)
+        contact.side_effect = [(10, 1), (10, 1), (20, 1), None] * 3
+        self.assertEqual([escape.choose(live, 0) for _ in range(3)], [3, 3, 0])
         self.assertEqual([c.args for c in rng.integers.call_args_list], [(2,)] * 3)
+
+    def test_frame_control_preserves_observation_interval(self):
+        from atari import environment
+
+        with environment() as live:
+            live.reset(seed=17)
+            previous = list(live.history)
+            control = Mock()
+            control.choose.side_effect = [2, 0, 3, 0]
+            with patch.object(live, "_advance", wraps=live._advance) as advance:
+                live.step(2, frame_control=control)
+                self.assertEqual([c.args[0] for c in advance.call_args_list], [2, 0, 3, 0])
+            for old, new in zip(previous[1:], live.history):
+                self.assertIs(old, new)
 
     def test_no_intervention_when_ball_is_rising(self):
         live = game()

@@ -113,11 +113,15 @@ class AtariEnvironment:
         self.episode_score += reward
         return reward, done or self.episode_score >= CLEAR_SCORE, timeout, info
 
-    def step(self, action, *, match_training_serve=False):
+    def step(self, action, *, match_training_serve=False, frame_control=None):
         reward_sum = 0.0
         previous_lives = self.info["lives"]
         for _ in range(self.action_repeat):
-            reward, done, timeout, info = self._advance(action)
+            # 탈출 중에는 매 프레임 행동을 선택하되 관측 스택은 기존 주기로 갱신한다.
+            move = frame_control.choose(self, action) if frame_control is not None else action
+            reward, done, timeout, info = self._advance(move)
+            if reward > 0:
+                frame_control = None
             reward_sum += reward
             if done or timeout:
                 break
