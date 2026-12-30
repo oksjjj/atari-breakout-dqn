@@ -6,10 +6,10 @@ import torch
 from atari import (ACTION_REPEAT, EVAL_MAX_FRAMES, RANDOM_ACTION_REPEAT,
                    environment, network, select_action)
 from paddle_escape import LOOKAHEAD, PaddleEscape
-from endgame import EXPLORATION, STALL_STEPS, game_status, stall_epsilon
+from endgame import STALL_STEPS, game_status, stall_epsilon
 
 
-DQN_POLICY = "alternate_rebound_16f_6s_eps120_180_240_train_serve"
+DQN_POLICY = "random_rebound_16f_6s_eps120_180_240_train_serve"
 
 
 class WindowClosed(Exception):
@@ -129,12 +129,10 @@ def play(model, device, seed, episodes=None, step_budget=None,
                 elif actor is not None:
                     action = actor(state)
                 else:
-                    epsilon = stall_epsilon(scoreless) if dqn else 0.0
+                    epsilon = stall_epsilon(scoreless) if dqn and not render else 0.0
                     action = select_action(model, state, device, epsilon, rng, env.action_space.n)
                     if epsilon:
                         escape = None
-                        if render and scoreless in EXPLORATION:
-                            print(f"[ESCAPE] {game_status(env, scoreless)} eps={epsilon:.2f}", flush=True)
                     elif dqn and scoreless >= STALL_STEPS:
                         if simulator is None:
                             simulator = resources.enter_context(environment())

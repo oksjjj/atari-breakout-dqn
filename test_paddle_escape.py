@@ -60,14 +60,33 @@ class TestPaddleEscape(unittest.TestCase):
         live = game()
         live.raw = [None, None]
         rng = Mock()
-        rng.integers.side_effect = [0, 0, 1, 0, 0, 0, 1, 0, 0, 0, 0, 0]
+        rng.integers.side_effect = [0, 0, 1, 0, 0, 1, 0, 1, 0, 1, 0, 0]
         escape = PaddleEscape(game(), rng)
         # 첫 위치가 중복되고 왼쪽 후보가 많아도 방향은 두 개로만 추첨한다.
         contact.side_effect = [(-1, 1, 10, 1), (-1, 1, 20, 1), (-1, 1, 10, 1),
                                (-1, 2, 10, 1), (1, 1, 30, 1), None] * 4
-        self.assertEqual([escape.choose(live, 0) for _ in range(4)], [2, 2, 3, 0])
+        self.assertEqual([escape.choose(live, 0) for _ in range(4)], [2, 2, 2, 3])
         self.assertEqual([c.args[0] for c in rng.integers.call_args_list],
-                         [2, 2, 2, 2, 1, 1, 2, 1, 1, 1, 2, 2])
+                         [2, 2, 2, 2, 2, 2, 2, 2, 1, 2, 1, 1])
+
+    def test_render_keeps_contact_control(self):
+        from playback import play
+        with (
+            patch("playback.environment") as factory,
+            patch("playback.game_window"),
+            patch("playback.STALL_STEPS", 1),
+            patch("playback.stall_epsilon", return_value=.10) as fallback,
+            patch("playback.PaddleEscape") as escape,
+            patch("playback.select_action", return_value=0) as select,
+        ):
+            live = factory.return_value.__enter__.return_value
+            info = {"lives": 3}
+            live.reset.return_value = (None, info)
+            live.step.return_value = (None, 0, False, False, info)
+            play(object(), "cpu", 17, step_budget=2, render=True)
+            fallback.assert_not_called()
+            self.assertEqual(select.call_args.args[3], 0)
+            self.assertIs(live.step.call_args.kwargs["frame_control"], escape.return_value)
 
     def test_reverse_moves(self):
         from paddle_escape import movements
@@ -86,7 +105,7 @@ class TestPaddleEscape(unittest.TestCase):
         contact.side_effect = [(1, 1, 10, 1), None] * 2 + [None, None]
         with patch("builtins.print") as log:
             self.assertEqual([escape.choose(live, 0) for _ in range(3)], [2, 2, 0])
-        self.assertIn("excluded=False", log.call_args_list[1].args[0])
+        self.assertNotIn("excluded=", log.call_args_list[1].args[0])
         self.assertIn("directions=0", log.call_args.args[0])
 
     def test_reflection_near_wall(self):

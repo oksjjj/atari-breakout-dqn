@@ -69,12 +69,10 @@ class PaddleEscape:
         self.rng = rng
         self.pending = deque()
         self.diagnostics = diagnostics
-        self.previous = None
         self.reported_empty = False
 
     def reset(self):
         self.pending.clear()
-        self.previous = None
         self.reported_empty = False
 
     def choose(self, env, greedy):
@@ -109,25 +107,15 @@ class PaddleEscape:
         num_dirs = len(directions)
         num_angles = sum(map(len, directions.values()))
         num_positions = sum(len(group) for angles in directions.values() for group in angles.values())
-        # 직전 방향과 기울기가 모두 일치하는 경로만 제외한다. 유일한 경로는 보존한다.
-        excluded = False
-        if self.previous is not None and num_angles > 1:
-            last_dir, last_slope = self.previous
-            if last_slope in directions.get(last_dir, {}):
-                del directions[last_dir][last_slope]
-                if not directions[last_dir]:
-                    del directions[last_dir]
-                excluded = True
-
+        # 직전 경로도 포함해 매번 독립적으로 추첨한다.
         direction, angles = self._sample(directions)
         slope, positions = self._sample(angles)
         offset, plan = self._sample(positions)
-        self.previous = (direction, slope)
         self.pending.extend(plan)
         if self.diagnostics:
             side = {-1: "left", 0: "vertical", 1: "right"}[direction]
             print(f"[ESCAPE] directions={num_dirs} angles={num_angles} positions={num_positions} "
-                  f"| {side} slope={slope} offset={offset} excluded={excluded}", flush=True)
+                  f"| {side} slope={slope} offset={offset}", flush=True)
         return self.pending.popleft()
 
     def _sample(self, groups):
