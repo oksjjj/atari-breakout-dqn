@@ -1,0 +1,62 @@
+import unittest
+from unittest.mock import MagicMock
+
+import numpy as np
+
+from atari import environment
+from dqn import Replay
+from endgame import Endgame, brick_count, second_wall
+
+
+def board(count):
+    rgb = np.zeros((210, 160, 3), np.uint8)
+    for i in range(count):
+        y = 57 + 6 * (i // 18)
+        x = 8 + 8 * (i % 18)
+        rgb[y:y+6, x:x+8, 0] = 200
+    return rgb
+
+
+class EndgameTest(unittest.TestCase):
+    def test_wall(self):
+        with environment() as env:
+            env.reset(seed=17)
+            self.assertEqual(brick_count(env.raw[-1]), 108)
+        frame = board(10)
+        frame[87:91, 8:10, 0] = 200
+        self.assertEqual(brick_count(frame), 10)
+        self.assertFalse(second_wall(432, board(0)))
+        self.assertTrue(second_wall(432, board(108)))
+
+    def test_thresholds_and_resume(self):
+        env = MagicMock()
+        env.episode_score = 420
+        rng = np.random.default_rng(3)
+        policy = Endgame(env, rng)
+        replay = Replay(50)
+        state = np.ones((4, 84, 84), np.uint8)
+        env.raw = [board(11)]
+        self.assertEqual(policy.policy(env, .01, replay, state), (.01, None))
+        env.raw = [board(10)]
+        for _ in range(90):
+            self.assertEqual(policy.policy(env, .01, replay, state), (0, None))
+            policy.record(replay, state, 2, 0, state, False)
+        self.assertIs(policy.policy(env, .01, replay, state)[1], policy.escape)
+        policy.record(replay, state, 2, 0, state, False)
+        policy.escape.pending.extend([2, 0])
+        policy = Endgame(env, rng, policy.snapshot())
+        self.assertEqual(list(policy.policy(env, .01, replay, state)[1].pending), [2, 0])
+        self.assertEqual(replay.count, 91)
+        nxt = state * 5
+        policy.record(replay, state, 2, 1, nxt, False)
+        self.assertFalse(policy.escape.pending)
+        self.assertEqual(policy.policy(env, .01, replay, nxt), (0, None))
+        policy.record(replay, nxt, 3, 0, nxt, False)
+        self.assertFalse(replay.valid[40:44].any())
+        np.testing.assert_array_equal(replay._stack(np.array([94]))[0], nxt)
+        env.episode_score = 432
+        env.raw = [board(108)]
+        self.assertEqual(policy.policy(env, .01, replay, nxt), (.01, None))
+        env.episode_score = 860
+        env.raw = [board(4)]
+        self.assertEqual(policy.policy(env, .01, replay, nxt), (0, None))

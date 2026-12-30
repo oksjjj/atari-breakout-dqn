@@ -10,6 +10,7 @@ import torch
 from torch.utils.tensorboard import SummaryWriter
 
 import config as cfg
+from endgame import Endgame, WALL_SCORE, second_wall
 from dqn import CenteredRMSprop, Replay, epsilon_at, td_values, update
 from atari import CLEAR_SCORE, EVAL_SEED, HISTORY_LENGTH, device_for, environment, network, select_action
 from playback import DQN_POLICY, play
@@ -21,7 +22,8 @@ def train(args, *, build_network=network):
     with session(args.resume) as (run, stop):
         # 이전 실행의 resume.sqlite에 저장된 모델 식별자를 유지한다.
         store = Checkpoint(run, "DQN_Large")
-        with closing(store.db), environment(training=True) as env:
+        with closing(store.db), environment(training=True) as env, environment() as simulator:
+            simulator.reset(seed=0)
             data = store.load() if args.resume else None
             if data:
                 target_steps = args.steps
@@ -34,7 +36,7 @@ def train(args, *, build_network=network):
             if args.steps <= first:
                 raise ValueError(f"--steps는 현재 스텝 {first:,}보다 큰 총 목표값이어야 합니다.")
             with SummaryWriter(str(run), purge_step=first + 1 if data else None) as writer:
-                learn(args, env, run, stop, writer, store, data, first, build_network)
+                learn(args, env, run, stop, writer, store, data, first, build_network, simulator)
 
 
 def recheck_best(run, device, budget, stop, seed, build_network=network):
@@ -75,10 +77,15 @@ def resume_best(run, data, args, device, stop, build_network=network):
     return score, step, policy, seed
 
 
-def log_behavior(writer, scores, episode, step, score, length):
+def log_behavior(writer, scores, episode, step, score, length, stages, stage2):
     """생명 단위가 아닌 한 게임의 원점수를 기록한다."""
     scores.append(score)
+    stages.append(bool(stage2))
     history = list(scores)
+    stage_rate = float(np.mean(stages))
+    clear_rate = float(np.mean(np.asarray(history[-100:]) >= CLEAR_SCORE))
+    writer.add_scalar("episode/stage2_rate", stage_rate, step)
+    writer.add_scalar("episode/clear_rate", clear_rate, step)
     mean = float(np.mean(history[-100:]))
     delta = "N/A"
     if len(history) == 200:
@@ -89,10 +96,11 @@ def log_behavior(writer, scores, episode, step, score, length):
     writer.add_scalar("episode/mean100", mean, step)
     writer.add_scalar("episode/length", length, step)
     print(f"step={step:,} episode={episode:,} behavior_score={score:g} "
-          f"mean100={mean:.2f} delta100={delta} length={length:,}", flush=True)
+          f"mean100={mean:.2f} delta100={delta} "
+          f"stage2_rate={stage_rate:.1%} clear_rate={clear_rate:.1%} length={length:,}", flush=True)
 
 
-def learn(args, env, run, stop, writer, store, data, first, build_network):
+def learn(args, env, run, stop, writer, store, data, first, build_network, simulator):
     device = device_for(args.device)
     rng = np.random.default_rng(args.seed)
     torch.manual_seed(args.seed)
@@ -108,6 +116,8 @@ def learn(args, env, run, stop, writer, store, data, first, build_network):
     optimizer = CenteredRMSprop(model.parameters(), lr=args.lr)
     replay = Replay(args.capacity, rng)
     scores = deque(maxlen=200)
+    stages = deque(maxlen=100)
+    endgame = Endgame(simulator, rng, data.get("endgame") if data else None)
     episode = 0
     validation_batch = None
     if data:
@@ -118,6 +128,7 @@ def learn(args, env, run, stop, writer, store, data, first, build_network):
         if data["validation"] is not None:
             validation_batch = expand(data["validation"], device)
         scores.extend(data["scores"])
+        stages.extend(data.get("stages", [s > WALL_SCORE for s in list(scores)[-100:]]))
         episode = data.get("behavior_episodes", 0)
         restored = resume_best(run, data, args, device, stop, build_network)
         if restored is None:
@@ -130,6 +141,7 @@ def learn(args, env, run, stop, writer, store, data, first, build_network):
         if score >= CLEAR_SCORE:  # 이전 버전에서 이미 클리어한 채 저장한 게임
             boundary = game_over = True
             scores.append(score)
+            stages.append(True)
             score = length = 0
         elif not boundary and data.get("scoreless", 0) >= 90:
             # 구버전이 90스텝 무득점으로 리플레이를 끊은 상태에서 저장된 경우.
@@ -152,7 +164,8 @@ def learn(args, env, run, stop, writer, store, data, first, build_network):
         previous = step - 1
         epsilon = epsilon_at(previous, args.warmup)
         if not boundary:
-            action = select_action(model, state, device, epsilon, rng, env.action_space.n)
+            effective_eps, control = endgame.policy(env, epsilon, replay, state)
+            action = select_action(model, state, device, effective_eps, rng, env.action_space.n)
         if previous == args.warmup + 1:
             validation_batch = replay.sample(cfg.VALIDATION_SIZE, device)
         if previous > args.warmup and previous % cfg.UPDATE_INTERVAL == 0:
@@ -161,19 +174,22 @@ def learn(args, env, run, stop, writer, store, data, first, build_network):
                 writer.add_scalar("train/loss", loss.item(), step)
                 writer.add_scalar("train/q", q.item(), step)
         if boundary:
+            if game_over:
+                endgame.stage2 = False
             state, info = env.reset() if game_over else env.resume()
             boundary = game_over = False
         else:
-            nxt, reward, done, timeout, after = env.step(action)
+            nxt, reward, done, timeout, after = env.step(action, frame_control=control)
             game_over = done or timeout
             boundary = game_over or after["lives"] < info["lives"]
-            replay.add(state, action, reward, nxt, boundary)
+            endgame.record(replay, state, action, reward, nxt, boundary)
             state, info = nxt, after
             score += reward
             length += 1
             if game_over:
                 episode += 1
-                log_behavior(writer, scores, episode, step, score, length)
+                log_behavior(writer, scores, episode, step, score, length, stages,
+                             endgame.stage2 or second_wall(score, env.raw[-1]))
                 score = length = 0
 
         if step % cfg.TARGET_INTERVAL == 0:
@@ -235,7 +251,7 @@ def learn(args, env, run, stop, writer, store, data, first, build_network):
                             target=target.state_dict(), optimizer=optimizer.state_dict(),
                             best=best_score, best_step=best_step, best_policy=best_policy,
                             validation_seed=validation_seed, scores=list(scores), rng=rng.bit_generator.state,
-                            behavior_episodes=episode,
+                            behavior_episodes=episode, stages=list(stages), endgame=endgame.snapshot(),
                             episode=(score, length, boundary, game_over), env=capture(env),
                             validation=compact(validation_batch)), replay)
             save_snapshot(model, run, "latest")

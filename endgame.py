@@ -1,0 +1,62 @@
+"""학습용 Breakout 벽돌 수 판정과 후반부 행동 제어."""
+import numpy as np
+
+from atari import CLEAR_SCORE
+from paddle_escape import PaddleEscape
+from playback import STALL_STEPS
+
+WALL_SCORE = CLEAR_SCORE // 2
+BRICK_LIMIT = 10
+
+
+def brick_count(rgb):
+    # ALE 원본 화면의 6행 × 18열. 공이 빈 칸을 지나가도 벽돌로 세지 않는다.
+    cells = rgb[57:93, 8:152, 0].reshape(6, 6, 18, 8)
+    return int(np.count_nonzero(np.count_nonzero(cells, axis=(1, 3)) >= 24))
+
+
+def second_wall(score, rgb):
+    # 마지막 벽돌 파괴와 새 벽 출현 사이에는 점수만으로 판별할 수 없다.
+    return score > WALL_SCORE or (score == WALL_SCORE and brick_count(rgb) > BRICK_LIMIT)
+
+
+class Endgame:
+    def __init__(self, simulator, rng, saved=None):
+        saved = saved or {}
+        self.escape = PaddleEscape(simulator, rng)
+        self.escape.pending.extend(saved.get("pending", ()))
+        self.scoreless = saved.get("scoreless", 0)
+        self.assisting = saved.get("assisting", False)
+        self.stage2 = saved.get("stage2", False)
+
+    def snapshot(self):
+        return dict(scoreless=self.scoreless, assisting=self.assisting,
+                    pending=list(self.escape.pending), stage2=self.stage2)
+
+    def policy(self, env, epsilon, replay, state):
+        score = env.episode_score
+        self.stage2 |= second_wall(score, env.raw[-1])
+        # 벽돌 하나는 최대 7점이므로 초반에는 화면 검사 생략.
+        target = CLEAR_SCORE if self.stage2 else WALL_SCORE
+        late = (0 < target - score <= 7 * BRICK_LIMIT
+                and 0 < brick_count(env.raw[-1]) <= BRICK_LIMIT)
+        assist = late and self.scoreless >= STALL_STEPS
+        if assist and not self.assisting:
+            replay.begin_escape(state)
+        elif self.assisting and not assist:
+            replay.restore_history(state)
+            self.escape.pending.clear()
+        self.assisting = assist
+        return (0.0 if late else epsilon), (self.escape if assist else None)
+
+    def record(self, replay, state, action, reward, nxt, boundary):
+        if not self.assisting:
+            replay.add(state, action, reward, nxt, boundary)
+        if reward > 0 or boundary:
+            if self.assisting and not boundary:
+                replay.restore_history(nxt)
+            self.assisting = False
+            self.escape.pending.clear()
+            self.scoreless = 0
+        else:
+            self.scoreless += 1
