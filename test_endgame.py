@@ -61,6 +61,19 @@ class EndgameTest(unittest.TestCase):
         env.raw = [board(4)]
         self.assertEqual(policy.policy(env, .01, replay, nxt), (0, None))
 
+    def test_escape_independent_of_score_and_bricks(self):
+        for score, bricks in [(0, 108), (420, 11), (431, 108), (432, 0), (500, 80)]:
+            with self.subTest(score=score, bricks=bricks):
+                env = MagicMock(episode_score=score, raw=[board(bricks)])
+                policy = Endgame(env, np.random.default_rng(1), dict(scoreless=89))
+                replay = Replay(50)
+                state = np.ones((4, 84, 84), np.uint8)
+                self.assertEqual(policy.policy(env, .01, replay, state), (.01, None))
+                policy.record(replay, state, 2, 0, state, False)
+                self.assertIs(policy.policy(env, .01, replay, state)[1], policy.escape)
+                policy.scoreless = 1800
+                self.assertEqual(policy.policy(env, .01, replay, state), (.01, None))
+
     def test_stalled_checkpoint_resumes_sampling(self):
         env = MagicMock()
         env.episode_score = 431

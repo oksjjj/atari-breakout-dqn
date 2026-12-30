@@ -61,7 +61,8 @@ class Endgame:
         late = (0 < target - score <= 7 * BRICK_LIMIT
                 and 0 < brick_count(env.raw[-1]) <= BRICK_LIMIT)
         fallback = stall_epsilon(self.scoreless)
-        assist = late and self.scoreless >= STALL_STEPS and not fallback
+        # 벽돌 수는 기본 탐색률에만 반영하고 패들 제어는 무득점 시간으로 결정한다.
+        assist = self.scoreless >= STALL_STEPS and not fallback
         if assist and not self.assisting:
             replay.begin_escape(state)
         elif self.assisting and not assist:
