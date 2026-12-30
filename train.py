@@ -43,19 +43,19 @@ def recheck_best(run, device, budget, stop, seed, build_network=network):
     path = run / "best.pt"
     if not path.is_file():
         return -float("inf")
-    print(f"rechecking best policy={DQN_POLICY} seed={seed} eval_steps={budget:,}", flush=True)
+    label = f"[RECHECK] seed={seed}"
     # 가중치를 읽을 때 생성하는 평가용 네트워크가 학습 난수에 영향을 주지 않도록 한다.
     with torch.random.fork_rng(devices=[]):
         results = play(None, device, seed, weights=path, step_budget=budget,
-                       build_network=build_network,
+                       build_network=build_network, progress_label=label,
                        max_frames=None, verbose=False, stop=stop)
     if stop.requested:
         return None
     if not results:
-        print("recheck episodes=0 eval_mean=N/A", flush=True)
+        print(f"{label} | 100% | eval_mean=N/A n=0", flush=True)
         return None
     mean = float(np.mean(results))
-    print(f"rechecked best_mean={mean:.2f} episodes={len(results)}", flush=True)
+    print(f"{label} | 100% | eval_mean={mean:.2f} n={len(results)}", flush=True)
     return mean
 
 
@@ -207,7 +207,9 @@ def learn(args, env, run, stop, writer, store, data, first, build_network, simul
                     best_score, best_policy = updated, DQN_POLICY
                     print("rechecked" + best_fields(best_score, best_step), flush=True)
             model.eval()
+            label = f"[EVAL]  step={step:,}"
             results = play(model, device, validation_seed, step_budget=args.eval_steps,
+                           progress_label=label,
                            max_frames=None, verbose=False, stop=stop)
             model.train()
             start += monotonic() - before
@@ -245,7 +247,7 @@ def learn(args, env, run, stop, writer, store, data, first, build_network, simul
             writer.add_scalar("train/epsilon", epsilon, step)
             writer.add_scalar("replay/fill_percent", fill, step)
             if log:
-                print(f"[EVAL]  step={step:,}{log}{best_suffix}", flush=True)
+                print(f"{label} | 100% |{log}{best_suffix}", flush=True)
             # TensorBoard는 기존 주기를 유지하고 화면과 텍스트 로그만 간소화한다.
             if end or step % 25_000 == 0:
                 print(f"[TRAIN] {step:>13,} | eps={epsilon:.4f} | "

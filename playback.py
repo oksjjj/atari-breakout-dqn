@@ -80,7 +80,7 @@ def game_window(env, human):
 def play(model, device, seed, episodes=None, step_budget=None,
          max_frames=EVAL_MAX_FRAMES, render=False, weights=None, human=False,
          actor=None, verbose=True, raw_scores=None, remaining_lives=None, stop=None,
-         build_network=network):
+         build_network=network, progress_label=None):
     """전체 게임 평가. 학습 중 검증은 스텝 예산, 최종 평가는 게임 수로 제한한다."""
     if (episodes is None) == (step_budget is None):
         raise ValueError("episodes 또는 step_budget 중 하나만 지정해야 합니다")
@@ -94,6 +94,14 @@ def play(model, device, seed, episodes=None, step_budget=None,
     rng = np.random.default_rng(seed)
     total_steps = 0
     simulator = None
+    milestones = {}
+    if progress_label and step_budget:
+        print(f"{progress_label} | started | budget={step_budget:,}", flush=True)
+        # 게임이 끝나지 않아도 진행률을 표시한다. 최종 결과는 호출자가 출력한다.
+        for percent in (20, 40, 60, 80):
+            at = (step_budget * percent + 99) // 100
+            if at < step_budget:
+                milestones[at] = percent
     with (
         ExitStack() as resources,
         environment(action_repeat=repeat, max_frames=max_frames) as env,
@@ -144,7 +152,8 @@ def play(model, device, seed, episodes=None, step_budget=None,
                     else:
                         scoreless += 1
                 info = new_info
-                if done or timeout or (max_frames is not None and steps * repeat >= max_frames):
+                finished = done or timeout or (max_frames is not None and steps * repeat >= max_frames)
+                if finished:
                     if raw_scores is not None:
                         raw_scores.append(score)
                     if remaining_lives is not None:
@@ -152,6 +161,11 @@ def play(model, device, seed, episodes=None, step_budget=None,
                     scores.append(score)
                     if verbose and episodes is not None:
                         print(f"episode={len(scores)} score={score:g} lives={info['lives']}", flush=True)
+                if total_steps in milestones:
+                    mean = f"{np.mean(scores):.2f}" if scores else "N/A"
+                    print(f"{progress_label} | {milestones[total_steps]:3d}% | "
+                          f"eval_mean={mean} n={len(scores)}", flush=True)
+                if finished:
                     break
                 if step_budget is not None and total_steps >= step_budget:
                     # 원본의 주기적 평가처럼 예산 종료 시 미완료 게임은 제외한다.
