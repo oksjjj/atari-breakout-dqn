@@ -75,6 +75,23 @@ def resume_best(run, data, args, device, stop, build_network=network):
     return score, step, policy, seed
 
 
+def log_behavior(writer, scores, episode, step, score, length):
+    """생명 단위가 아닌 한 게임의 원점수를 기록한다."""
+    scores.append(score)
+    history = list(scores)
+    mean = float(np.mean(history[-100:]))
+    delta = "N/A"
+    if len(history) == 200:
+        change = mean - float(np.mean(history[:100]))
+        delta = f"{change:+.2f}"
+        writer.add_scalar("episode/delta100", change, step)
+    writer.add_scalar("episode/score", score, step)
+    writer.add_scalar("episode/mean100", mean, step)
+    writer.add_scalar("episode/length", length, step)
+    print(f"step={step:,} episode={episode:,} behavior_score={score:g} "
+          f"mean100={mean:.2f} delta100={delta} length={length:,}", flush=True)
+
+
 def learn(args, env, run, stop, writer, store, data, first, build_network):
     device = device_for(args.device)
     rng = np.random.default_rng(args.seed)
@@ -90,7 +107,8 @@ def learn(args, env, run, stop, writer, store, data, first, build_network):
     target = deepcopy(model).eval()
     optimizer = CenteredRMSprop(model.parameters(), lr=args.lr)
     replay = Replay(args.capacity, rng)
-    scores = deque(maxlen=100)
+    scores = deque(maxlen=200)
+    episode = 0
     validation_batch = None
     if data:
         model.load_state_dict(data["model"])
@@ -100,6 +118,7 @@ def learn(args, env, run, stop, writer, store, data, first, build_network):
         if data["validation"] is not None:
             validation_batch = expand(data["validation"], device)
         scores.extend(data["scores"])
+        episode = data.get("behavior_episodes", 0)
         restored = resume_best(run, data, args, device, stop, build_network)
         if restored is None:
             print("재평가 중단. 기존 재개 파일을 유지합니다.", flush=True)
@@ -153,10 +172,8 @@ def learn(args, env, run, stop, writer, store, data, first, build_network):
             score += reward
             length += 1
             if game_over:
-                scores.append(score)
-                writer.add_scalar("episode/score", score, step)
-                writer.add_scalar("episode/mean100", np.mean(scores), step)
-                writer.add_scalar("episode/length", length, step)
+                episode += 1
+                log_behavior(writer, scores, episode, step, score, length)
                 score = length = 0
 
         if step % cfg.TARGET_INTERVAL == 0:
@@ -218,6 +235,7 @@ def learn(args, env, run, stop, writer, store, data, first, build_network):
                             target=target.state_dict(), optimizer=optimizer.state_dict(),
                             best=best_score, best_step=best_step, best_policy=best_policy,
                             validation_seed=validation_seed, scores=list(scores), rng=rng.bit_generator.state,
+                            behavior_episodes=episode,
                             episode=(score, length, boundary, game_over), env=capture(env),
                             validation=compact(validation_batch)), replay)
             save_snapshot(model, run, "latest")
