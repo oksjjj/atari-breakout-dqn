@@ -32,3 +32,15 @@ class EvalProgressTest(unittest.TestCase):
         self.assertEqual(play(None, "cpu", 1, actor=lambda state: 0, step_budget=1,
                               progress_label="[RECHECK]"), [])
         output.assert_called_once_with("[RECHECK] | started | budget=1", flush=True)
+
+    @patch("playback.STALL_LIMIT", 2)
+    @patch("playback.game_status", return_value="stall")
+    @patch("playback.select_action", return_value=0)
+    @patch("playback.environment")
+    def test_skip_stalled_game_and_advance_seed(self, environment, select, status):
+        env = environment.return_value.__enter__.return_value
+        info = {"lives": 5}
+        env.reset.return_value = (None, info)
+        env.step.side_effect = [(None, 0, False, False, info)] * 2 + [(None, 7, True, False, info)]
+        self.assertEqual(play(object(), "cpu", 10, episodes=2, verbose=False), [7])
+        self.assertEqual([c.kwargs["seed"] for c in env.reset.call_args_list], [10, 11])

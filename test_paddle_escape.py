@@ -69,11 +69,19 @@ class TestPaddleEscape(unittest.TestCase):
         self.assertEqual([c.args[0] for c in rng.integers.call_args_list],
                          [2, 2, 2, 2, 2, 2, 2, 2, 1, 2, 1, 1])
 
+    def test_render_candidates(self):
+        from paddle_escape import movements, render_movements
+        plans = set(render_movements(0, np.random.default_rng(2)))
+        self.assertEqual(len(plans), 5)
+        self.assertTrue(plans <= set(movements(0)))
+        self.assertTrue(all((m,) * 16 in plans for m in (0, 2, 3)))
+
     def test_render_keeps_contact_control(self):
         from playback import play
         with (
             patch("playback.environment") as factory,
             patch("playback.game_window"),
+            patch("playback.STALL_LIMIT", 1),
             patch("playback.STALL_STEPS", 1),
             patch("playback.stall_epsilon", return_value=.10) as fallback,
             patch("playback.PaddleEscape") as escape,
@@ -85,6 +93,7 @@ class TestPaddleEscape(unittest.TestCase):
             live.step.return_value = (None, 0, False, False, info)
             with patch("builtins.print") as log:
                 play(object(), "cpu", 17, step_budget=2, render=True)
+                self.assertTrue(escape.call_args.kwargs["fast_render"])
                 self.assertFalse(escape.call_args.kwargs["diagnostics"])
                 self.assertFalse(any(str(c.args[0]).startswith("[ESCAPE]") for c in log.call_args_list))
                 play(object(), "cpu", 17, step_budget=2, render=True, escape_log=True)

@@ -10,7 +10,7 @@ import torch
 from torch.utils.tensorboard import SummaryWriter
 
 import config as cfg
-from endgame import Endgame, WALL_SCORE, game_status, second_wall
+from endgame import STALL_LIMIT, Endgame, WALL_SCORE, game_status, second_wall
 from dqn import CenteredRMSprop, Replay, epsilon_at, td_values, update
 from atari import CLEAR_SCORE, EVAL_SEED, HISTORY_LENGTH, device_for, environment, network, select_action
 from playback import DQN_POLICY, play
@@ -145,6 +145,11 @@ def learn(args, env, run, stop, writer, store, data, first, build_network, simul
             scores.append(score)
             stages.append(True)
             score = length = 0
+        elif not boundary and endgame.scoreless >= STALL_LIMIT:
+            print(f"[STALL] resume | {game_status(env, endgame.scoreless)} | reset", flush=True)
+            endgame.discard_stalled(replay, state)
+            score = length = 0
+            boundary = game_over = True
         elif not boundary and data.get("scoreless", 0) >= 90:
             # 구버전이 90스텝 무득점으로 리플레이를 끊은 상태에서 저장된 경우.
             # 예약 행동은 폐기하고 현재 관측 이력만 복원해 일반 학습으로 복귀한다.
@@ -185,11 +190,17 @@ def learn(args, env, run, stop, writer, store, data, first, build_network, simul
             nxt, reward, done, timeout, after = env.step(action, frame_control=control)
             game_over = done or timeout
             boundary = game_over or after["lives"] < info["lives"]
+            stalled = not boundary and reward == 0 and endgame.scoreless + 1 >= STALL_LIMIT
+            if stalled:
+                boundary = game_over = True
             endgame.record(replay, state, action, reward, nxt, boundary)
             state, info = nxt, after
             score += reward
             length += 1
-            if game_over:
+            if stalled:
+                print(f"[STALL] train step={step:,} | {game_status(env, STALL_LIMIT)} | reset", flush=True)
+                score = length = 0
+            elif game_over:
                 episode += 1
                 log_behavior(writer, scores, episode, step, score, length, stages,
                              endgame.stage2 or second_wall(score, env.raw[-1]))

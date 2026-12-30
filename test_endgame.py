@@ -94,3 +94,19 @@ class EndgameTest(unittest.TestCase):
         from endgame import stall_epsilon
         self.assertEqual([stall_epsilon(n) for n in (1799, 1800, 2699, 2700, 3599, 3600)],
                          [0, .01, .01, .05, .05, .10])
+
+    def test_resume_discard_stalled(self):
+        replay = Replay(50)
+        state = np.ones((4, 84, 84), np.uint8)
+        replay.add(state, 0, 0, state, False)
+        policy = Endgame(MagicMock(), np.random.default_rng(1),
+                         dict(scoreless=1083105, stage2=True, pending=[2]))
+        policy.discard_stalled(replay, state)
+        self.assertEqual(policy.scoreless, 0)
+        self.assertFalse(policy.stage2 or policy.escape.pending)
+        self.assertFalse(replay.valid[1])
+        self.assertEqual(replay.first, 2)
+        replay.add(state * 3, 0, 0, state, False)
+        stack = replay._stack(np.array([2]))[0]
+        self.assertFalse(stack[:-1].any())
+        np.testing.assert_array_equal(stack[-1], state[-1] * 3)

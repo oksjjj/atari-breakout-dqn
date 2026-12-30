@@ -7,6 +7,7 @@ from paddle_escape import PaddleEscape
 
 
 STEPS_PER_SECOND = 60 // ACTION_REPEAT
+STALL_LIMIT = 300 * STEPS_PER_SECOND
 STALL_STEPS = 6 * STEPS_PER_SECOND
 EXPLORATION = {120 * STEPS_PER_SECOND: 0.01, 180 * STEPS_PER_SECOND: 0.05,
                240 * STEPS_PER_SECOND: 0.10}
@@ -48,6 +49,14 @@ class Endgame:
         self.scoreless = saved.get("scoreless", 0)
         self.assisting = saved.get("assisting", False)
         self.stage2 = saved.get("stage2", False)
+
+    def discard_stalled(self, replay, state):
+        # 재개 시 마지막 행동의 실제 도착 화면을 저장해 새 게임과 이력을 분리한다.
+        if not self.assisting:
+            replay.begin_escape(state)
+        self.escape.reset()
+        self.scoreless = 0
+        self.stage2 = self.assisting = False
 
     def snapshot(self):
         return dict(scoreless=self.scoreless, assisting=self.assisting,

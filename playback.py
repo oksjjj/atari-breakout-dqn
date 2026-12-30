@@ -6,10 +6,10 @@ import torch
 from atari import (ACTION_REPEAT, EVAL_MAX_FRAMES, RANDOM_ACTION_REPEAT,
                    environment, network, select_action)
 from paddle_escape import LOOKAHEAD, PaddleEscape
-from endgame import STALL_STEPS, game_status, stall_epsilon
+from endgame import STALL_LIMIT, STALL_STEPS, game_status, stall_epsilon
 
 
-DQN_POLICY = "random_rebound_16f_6s_eps120_180_240_train_serve"
+DQN_POLICY = "random_rebound_16f_6s_eps120_180_240_reset300_train_serve"
 
 
 class WindowClosed(Exception):
@@ -91,7 +91,7 @@ def play(model, device, seed, episodes=None, step_budget=None,
     if human:
         repeat = 1
     rng = np.random.default_rng(seed)
-    total_steps = 0
+    total_steps = attempts = 0
     simulator = None
     milestones = {}
     if progress_label and step_budget:
@@ -111,10 +111,11 @@ def play(model, device, seed, episodes=None, step_budget=None,
             model.load_state_dict(torch.load(weights, map_location="cpu", weights_only=True))
             model.to(device).eval()
         dqn = actor is None and model is not None and not human
-        while (episodes is None or len(scores) < episodes) and \
+        while (episodes is None or attempts < episodes) and \
                 (step_budget is None or total_steps < step_budget):
-            state, info = env.reset(seed=seed + len(scores),
+            state, info = env.reset(seed=seed + attempts,
                                     random_start=episodes is not None or total_steps > 0)
+            attempts += 1
             score = 0.0
             steps = 0
             scoreless = 0
@@ -138,7 +139,8 @@ def play(model, device, seed, episodes=None, step_budget=None,
                             simulator = resources.enter_context(environment())
                             simulator.reset(seed=0)
                         if escape is None:
-                            escape = PaddleEscape(simulator, rng, diagnostics=render and escape_log)
+                            escape = PaddleEscape(simulator, rng, diagnostics=render and escape_log,
+                                                  fast_render=render)
                             if render and escape_log:
                                 print(f"[ESCAPE] active | lookahead={LOOKAHEAD}", flush=True)
                 if dqn:
@@ -157,7 +159,12 @@ def play(model, device, seed, episodes=None, step_budget=None,
                         scoreless += 1
                 info = new_info
                 finished = done or timeout or (max_frames is not None and steps * repeat >= max_frames)
-                if finished:
+                stalled = dqn and not render and not done and scoreless >= STALL_LIMIT
+                if stalled:
+                    print(f"[STALL] eval seed={seed + attempts - 1} | {game_status(env, scoreless)} | skipped",
+                          flush=True)
+                    finished = True
+                elif finished:
                     if raw_scores is not None:
                         raw_scores.append(score)
                     if remaining_lives is not None:

@@ -26,6 +26,16 @@ def movements(noop):
             yield (direction,) * n + (opposite,) * rest
 
 
+def render_movements(noop, rng):
+    # 정지와 좌우 이동은 항상 검사하고 나머지는 매번 새로 뽑는다.
+    plans = list(movements(noop))
+    fixed = [(move,) * LOOKAHEAD for move in (noop, 2, 3)]
+    yield from fixed
+    others = [plan for plan in plans if plan not in fixed]
+    for index in rng.choice(len(others), size=2, replace=False):
+        yield others[index]
+
+
 def reflection(ale, noop, x, y):
     """충돌 프레임부터 4프레임의 수평/수직 이동량으로 반사각을 구분한다."""
     direction = horizontal = vertical = 0
@@ -63,12 +73,13 @@ def contact(ale, actions, plan):
 
 
 class PaddleEscape:
-    def __init__(self, simulator, rng, *, diagnostics=False):
+    def __init__(self, simulator, rng, *, diagnostics=False, fast_render=False):
         self.ale = simulator.env.unwrapped.ale
         self.actions = self.ale.getMinimalActionSet()
         self.rng = rng
         self.pending = deque()
         self.diagnostics = diagnostics
+        self.fast_render = fast_render
         self.reported_empty = False
 
     def reset(self):
@@ -88,7 +99,8 @@ class PaddleEscape:
 
         snapshot = env.env.unwrapped.ale.cloneSystemState()
         directions = {}
-        for plan in movements(env.noop):
+        plans = render_movements(env.noop, self.rng) if self.fast_render else movements(env.noop)
+        for plan in plans:
             self.ale.restoreSystemState(snapshot)
             hit = contact(self.ale, self.actions, plan)
             if hit is not None:
