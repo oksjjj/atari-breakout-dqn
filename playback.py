@@ -6,10 +6,10 @@ import torch
 from atari import (ACTION_REPEAT, EVAL_MAX_FRAMES, RANDOM_ACTION_REPEAT,
                    environment, network, select_action)
 from paddle_escape import LOOKAHEAD, PaddleEscape
-from endgame import STALL_LIMIT, STALL_STEPS, game_status, stall_epsilon
+from endgame import STALL_STEPS, game_status
 
 
-DQN_POLICY = "random_rebound_16f_6s_eps120_180_240_reset300_train_serve"
+DQN_POLICY = "greedy_random_contact5_16f_6s_train_serve"
 
 
 class WindowClosed(Exception):
@@ -83,8 +83,8 @@ def play(model, device, seed, episodes=None, step_budget=None,
     """전체 게임 평가. 학습 중 검증은 스텝 예산, 최종 평가는 게임 수로 제한한다."""
     if (episodes is None) == (step_budget is None):
         raise ValueError("episodes 또는 step_budget 중 하나만 지정해야 합니다")
-    # 화면을 띄우면 ALE와 아래 플레이 루프 양쪽의 프레임 제한을 해제한다.
-    if render or human:
+    # DQN 검증은 전체 스텝 예산만 적용하고 개별 게임은 렌더링처럼 진행한다.
+    if render or human or (actor is None and (model is not None or weights is not None)):
         max_frames = None
     scores = []
     repeat = RANDOM_ACTION_REPEAT if model is None and weights is None and actor is None else ACTION_REPEAT
@@ -130,17 +130,14 @@ def play(model, device, seed, episodes=None, step_budget=None,
                 elif actor is not None:
                     action = actor(state)
                 else:
-                    epsilon = stall_epsilon(scoreless) if dqn and not render else 0.0
-                    action = select_action(model, state, device, epsilon, rng, env.action_space.n)
-                    if epsilon:
-                        escape = None
-                    elif dqn and scoreless >= STALL_STEPS:
+                    action = select_action(model, state, device, 0.0, rng, env.action_space.n)
+                    if dqn and scoreless >= STALL_STEPS:
                         if simulator is None:
                             simulator = resources.enter_context(environment())
                             simulator.reset(seed=0)
                         if escape is None:
                             escape = PaddleEscape(simulator, rng, diagnostics=render and escape_log,
-                                                  fast_render=render)
+                                                  fast_render=True)
                             if render and escape_log:
                                 print(f"[ESCAPE] active | lookahead={LOOKAHEAD}", flush=True)
                 if dqn:
@@ -159,12 +156,7 @@ def play(model, device, seed, episodes=None, step_budget=None,
                         scoreless += 1
                 info = new_info
                 finished = done or timeout or (max_frames is not None and steps * repeat >= max_frames)
-                stalled = dqn and not render and not done and scoreless >= STALL_LIMIT
-                if stalled:
-                    print(f"[STALL] eval seed={seed + attempts - 1} | {game_status(env, scoreless)} | skipped",
-                          flush=True)
-                    finished = True
-                elif finished:
+                if finished:
                     if raw_scores is not None:
                         raw_scores.append(score)
                     if remaining_lives is not None:

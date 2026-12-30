@@ -81,9 +81,7 @@ class TestPaddleEscape(unittest.TestCase):
         with (
             patch("playback.environment") as factory,
             patch("playback.game_window"),
-            patch("playback.STALL_LIMIT", 1),
             patch("playback.STALL_STEPS", 1),
-            patch("playback.stall_epsilon", return_value=.10) as fallback,
             patch("playback.PaddleEscape") as escape,
             patch("playback.select_action", return_value=0) as select,
         ):
@@ -99,7 +97,6 @@ class TestPaddleEscape(unittest.TestCase):
                 play(object(), "cpu", 17, step_budget=2, render=True, escape_log=True)
                 self.assertTrue(escape.call_args.kwargs["diagnostics"])
                 self.assertTrue(any(str(c.args[0]).startswith("[ESCAPE] active") for c in log.call_args_list))
-            fallback.assert_not_called()
             self.assertEqual(select.call_args.args[3], 0)
             self.assertIs(live.step.call_args.kwargs["frame_control"], escape.return_value)
 

@@ -1,5 +1,4 @@
 import unittest
-from unittest.mock import MagicMock
 
 import numpy as np
 
@@ -28,82 +27,25 @@ class EndgameTest(unittest.TestCase):
         self.assertFalse(second_wall(432, board(0)))
         self.assertTrue(second_wall(432, board(108)))
 
-    def test_thresholds_and_resume(self):
-        env = MagicMock()
-        env.episode_score = 420
-        rng = np.random.default_rng(3)
-        policy = Endgame(env, rng)
+    def test_unassisted_replay_after_legacy_resume(self):
         replay = Replay(50)
         state = np.ones((4, 84, 84), np.uint8)
-        env.raw = [board(11)]
-        self.assertEqual(policy.policy(env, .01, replay, state), (.01, None))
-        env.raw = [board(10)]
-        for _ in range(90):
-            self.assertEqual(policy.policy(env, .01, replay, state), (0, None))
-            policy.record(replay, state, 2, 0, state, False)
-        self.assertIs(policy.policy(env, .01, replay, state)[1], policy.escape)
-        policy.record(replay, state, 2, 0, state, False)
-        policy.escape.pending.extend([2, 0])
-        policy = Endgame(env, rng, policy.snapshot())
-        self.assertEqual(list(policy.policy(env, .01, replay, state)[1].pending), [2, 0])
-        self.assertEqual(replay.count, 91)
-        nxt = state * 5
-        policy.record(replay, state, 2, 1, nxt, False)
-        self.assertFalse(policy.escape.pending)
-        self.assertEqual(policy.policy(env, .01, replay, nxt), (0, None))
-        policy.record(replay, nxt, 3, 0, nxt, False)
-        self.assertFalse(replay.valid[40:44].any())
-        np.testing.assert_array_equal(replay._stack(np.array([94]))[0], nxt)
-        env.episode_score = 432
-        env.raw = [board(108)]
-        self.assertEqual(policy.policy(env, .01, replay, nxt), (.01, None))
-        env.episode_score = 860
-        env.raw = [board(4)]
-        self.assertEqual(policy.policy(env, .01, replay, nxt), (0, None))
-
-    def test_escape_independent_of_score_and_bricks(self):
-        for score, bricks in [(0, 108), (420, 11), (431, 108), (432, 0), (500, 80)]:
-            with self.subTest(score=score, bricks=bricks):
-                env = MagicMock(episode_score=score, raw=[board(bricks)])
-                policy = Endgame(env, np.random.default_rng(1), dict(scoreless=89))
-                replay = Replay(50)
-                state = np.ones((4, 84, 84), np.uint8)
-                self.assertEqual(policy.policy(env, .01, replay, state), (.01, None))
-                policy.record(replay, state, 2, 0, state, False)
-                self.assertIs(policy.policy(env, .01, replay, state)[1], policy.escape)
-                policy.scoreless = 1800
-                self.assertEqual(policy.policy(env, .01, replay, state), (.01, None))
-
-    def test_stalled_checkpoint_resumes_sampling(self):
-        env = MagicMock()
-        env.episode_score = 431
-        env.raw = [board(1)]
-        policy = Endgame(env, np.random.default_rng(1),
-                         dict(scoreless=350000, assisting=True, pending=[2, 3]))
-        replay = Replay(50)
-        state = np.ones((4, 84, 84), np.uint8)
-        self.assertEqual(policy.policy(env, .01, replay, state), (.10, None))
-        self.assertFalse(policy.escape.pending)
-        self.assertEqual(replay.count, 3)
-        policy.record(replay, state, 2, 1, state, False)
-        self.assertTrue(replay.valid[3])
+        policy = Endgame(dict(scoreless=90, assisting=True, pending=[2], stage2=True))
+        self.assertEqual(policy.snapshot(), dict(scoreless=90, stage2=True))
+        for reward in (0, 0, 1):
+            policy.record(replay, state, 3, reward, state, False)
         self.assertEqual(policy.scoreless, 0)
-        self.assertEqual(policy.policy(env, .01, replay, state), (0, None))
-
-    def test_stall_schedule(self):
-        from endgame import stall_epsilon
-        self.assertEqual([stall_epsilon(n) for n in (1799, 1800, 2699, 2700, 3599, 3600)],
-                         [0, .01, .01, .05, .05, .10])
+        self.assertEqual(replay.count, 3)
+        self.assertTrue(replay.valid[:3].all())
 
     def test_resume_discard_stalled(self):
         replay = Replay(50)
         state = np.ones((4, 84, 84), np.uint8)
         replay.add(state, 0, 0, state, False)
-        policy = Endgame(MagicMock(), np.random.default_rng(1),
-                         dict(scoreless=1083105, stage2=True, pending=[2]))
+        policy = Endgame(dict(scoreless=1083105, stage2=True, pending=[2]))
         policy.discard_stalled(replay, state)
         self.assertEqual(policy.scoreless, 0)
-        self.assertFalse(policy.stage2 or policy.escape.pending)
+        self.assertFalse(policy.stage2)
         self.assertFalse(replay.valid[1])
         self.assertEqual(replay.first, 2)
         replay.add(state * 3, 0, 0, state, False)

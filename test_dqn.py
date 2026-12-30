@@ -57,9 +57,9 @@ class TestDQN(unittest.TestCase):
         ]
         play(object(), "cpu", 1, episodes=1, max_frames=None, verbose=False)
         self.assertEqual([c.args[3] for c in select.call_args_list],
-                         ([0.0]*1800 + [.01]*900 + [.05]*900 + [.1]*2)*2 + [0.0])
+                         [0.0] * 7205)
         self.assertEqual([c.kwargs["frame_control"] is not None for c in env.step.call_args_list],
-                         ([False] * 90 + [True] * 1710 + [False] * 1802) * 2 + [False])
+                         ([False] * 90 + [True] * 3512) * 2 + [False])
 
     @patch("atari.MAX_NOOPS", 1)
     @patch("atari.preprocess", side_effect=lambda frame: frame[:, :, 0])
@@ -86,7 +86,7 @@ class TestDQN(unittest.TestCase):
     @patch("playback.game_window")
     @patch("playback.select_action", return_value=0)
     @patch("playback.environment")
-    def test_frame_limit_only_without_display(self, environment, select, window):
+    def test_dqn_and_render_have_no_frame_limit(self, environment, select, window):
         from playback import play
         window.return_value.__enter__.return_value.return_value = 0
         env = environment.return_value.__enter__.return_value
@@ -100,8 +100,8 @@ class TestDQN(unittest.TestCase):
                 scores = play(object(), "cpu", 1, episodes=1, render=render, human=human,
                               actor=actor, max_frames=limit, verbose=False)
                 self.assertEqual(environment.call_args.kwargs["max_frames"],
-                                 None if render or human else limit)
-                self.assertEqual(scores, [864] if render or human else [855])
+                                 None)
+                self.assertEqual(scores, [864])
 
     @patch("atari.preprocess", return_value=np.zeros((84, 84), np.uint8))
     def test_clear_stops_on_winning_frame(self, preprocess):

@@ -1,24 +1,13 @@
-"""학습용 Breakout 벽돌 수 판정과 후반부 행동 제어."""
+"""학습용 Breakout 벽돌 수 판정과 무득점 시간 기록."""
 
 import numpy as np
 
 from atari import ACTION_REPEAT, CLEAR_SCORE
-from paddle_escape import PaddleEscape
 
 
 STEPS_PER_SECOND = 60 // ACTION_REPEAT
 STALL_LIMIT = 300 * STEPS_PER_SECOND
 STALL_STEPS = 6 * STEPS_PER_SECOND
-EXPLORATION = {120 * STEPS_PER_SECOND: 0.01, 180 * STEPS_PER_SECOND: 0.05,
-               240 * STEPS_PER_SECOND: 0.10}
-
-
-def stall_epsilon(scoreless):
-    """마지막 득점 또는 생명 손실 이후 게임 시간에 따른 최소 탐색률."""
-    for threshold in reversed(EXPLORATION):
-        if scoreless >= threshold:
-            return EXPLORATION[threshold]
-    return 0.0
 
 
 def game_status(env, scoreless):
@@ -42,53 +31,20 @@ def second_wall(score, rgb):
 
 
 class Endgame:
-    def __init__(self, simulator, rng, saved=None):
+    def __init__(self, saved=None):
         saved = saved or {}
-        self.escape = PaddleEscape(simulator, rng)
-        self.escape.pending.extend(saved.get("pending", ()))
         self.scoreless = saved.get("scoreless", 0)
-        self.assisting = saved.get("assisting", False)
         self.stage2 = saved.get("stage2", False)
 
     def discard_stalled(self, replay, state):
-        # 재개 시 마지막 행동의 실제 도착 화면을 저장해 새 게임과 이력을 분리한다.
-        if not self.assisting:
-            replay.begin_escape(state)
-        self.escape.reset()
+        # 마지막 행동의 도착 화면을 저장해 새 게임과 이력을 분리한다.
+        replay.begin_escape(state)
         self.scoreless = 0
-        self.stage2 = self.assisting = False
+        self.stage2 = False
 
     def snapshot(self):
-        return dict(scoreless=self.scoreless, assisting=self.assisting,
-                    pending=list(self.escape.pending), stage2=self.stage2)
-
-    def policy(self, env, epsilon, replay, state):
-        score = env.episode_score
-        self.stage2 |= second_wall(score, env.raw[-1])
-        # 벽돌 하나는 최대 7점이므로 초반에는 화면 검사 생략.
-        target = CLEAR_SCORE if self.stage2 else WALL_SCORE
-        late = (0 < target - score <= 7 * BRICK_LIMIT
-                and 0 < brick_count(env.raw[-1]) <= BRICK_LIMIT)
-        fallback = stall_epsilon(self.scoreless)
-        # 벽돌 수는 기본 탐색률에만 반영하고 패들 제어는 무득점 시간으로 결정한다.
-        assist = self.scoreless >= STALL_STEPS and not fallback
-        if assist and not self.assisting:
-            replay.begin_escape(state)
-        elif self.assisting and not assist:
-            replay.restore_history(state)
-            self.escape.reset()
-        self.assisting = assist
-        # 프레임 제어가 끝나면 실제 4프레임 행동을 다시 리플레이에 기록한다.
-        return max(fallback, 0.0 if late else epsilon), (self.escape if assist else None)
+        return dict(scoreless=self.scoreless, stage2=self.stage2)
 
     def record(self, replay, state, action, reward, nxt, boundary):
-        if not self.assisting:
-            replay.add(state, action, reward, nxt, boundary)
-        if reward > 0 or boundary:
-            if self.assisting and not boundary:
-                replay.restore_history(nxt)
-            self.assisting = False
-            self.escape.reset()
-            self.scoreless = 0
-        else:
-            self.scoreless += 1
+        replay.add(state, action, reward, nxt, boundary)
+        self.scoreless = 0 if reward > 0 or boundary else self.scoreless + 1

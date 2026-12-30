@@ -1,5 +1,5 @@
 import unittest
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
 
 from playback import play
 
@@ -33,14 +33,20 @@ class EvalProgressTest(unittest.TestCase):
                               progress_label="[RECHECK]"), [])
         output.assert_called_once_with("[RECHECK] | started | budget=1", flush=True)
 
-    @patch("playback.STALL_LIMIT", 2)
-    @patch("playback.game_status", return_value="stall")
+    @patch("playback.PaddleEscape")
     @patch("playback.select_action", return_value=0)
     @patch("playback.environment")
-    def test_skip_stalled_game_and_advance_seed(self, environment, select, status):
+    def test_eval_keeps_render_policy_past_300_seconds(self, environment, select, escape):
         env = environment.return_value.__enter__.return_value
+        environment.side_effect = [environment.return_value, MagicMock()]
         info = {"lives": 5}
         env.reset.return_value = (None, info)
-        env.step.side_effect = [(None, 0, False, False, info)] * 2 + [(None, 7, True, False, info)]
-        self.assertEqual(play(object(), "cpu", 10, episodes=2, verbose=False), [7])
-        self.assertEqual([c.kwargs["seed"] for c in env.reset.call_args_list], [10, 11])
+        env.step.return_value = (None, 0, False, False, info)
+        self.assertEqual(play(object(), "cpu", 10, step_budget=4502), [])
+        env.reset.assert_called_once()
+        self.assertIsNone(environment.call_args_list[0].kwargs["max_frames"])
+        self.assertTrue(escape.call_args.kwargs["fast_render"])
+        self.assertTrue(all(c.args[3] == 0 for c in select.call_args_list))
+        self.assertIsNone(env.step.call_args_list[89].kwargs["frame_control"])
+        self.assertTrue(all(c.kwargs["frame_control"] is escape.return_value
+                            for c in env.step.call_args_list[90:]))

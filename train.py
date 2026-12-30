@@ -22,8 +22,7 @@ def train(args, *, build_network=network):
     with session(args.resume) as (run, stop):
         # 이전 실행의 resume.sqlite에 저장된 모델 식별자를 유지한다.
         store = Checkpoint(run, "DQN_Large")
-        with closing(store.db), environment(training=True) as env, environment() as simulator:
-            simulator.reset(seed=0)
+        with closing(store.db), environment(training=True) as env:
             data = store.load() if args.resume else None
             if data:
                 target_steps = args.steps
@@ -36,7 +35,7 @@ def train(args, *, build_network=network):
             if args.steps <= first:
                 raise ValueError(f"--steps는 현재 스텝 {first:,}보다 큰 총 목표값이어야 합니다.")
             with SummaryWriter(str(run), purge_step=first + 1 if data else None) as writer:
-                learn(args, env, run, stop, writer, store, data, first, build_network, simulator)
+                learn(args, env, run, stop, writer, store, data, first, build_network)
 
 
 def recheck_best(run, device, budget, stop, seed, build_network=network):
@@ -102,7 +101,7 @@ def log_behavior(writer, scores, episode, step, score, length, stages, stage2):
               f"stage2={stage_rate:.1%} | clear={clear_rate:.1%}", flush=True)
 
 
-def learn(args, env, run, stop, writer, store, data, first, build_network, simulator):
+def learn(args, env, run, stop, writer, store, data, first, build_network):
     device = device_for(args.device)
     rng = np.random.default_rng(args.seed)
     torch.manual_seed(args.seed)
@@ -119,7 +118,7 @@ def learn(args, env, run, stop, writer, store, data, first, build_network, simul
     replay = Replay(args.capacity, rng)
     scores = deque(maxlen=200)
     stages = deque(maxlen=100)
-    endgame = Endgame(simulator, rng, data.get("endgame") if data else None)
+    endgame = Endgame(data.get("endgame") if data else None)
     episode = 0
     validation_batch = None
     if data:
@@ -150,7 +149,7 @@ def learn(args, env, run, stop, writer, store, data, first, build_network, simul
             endgame.discard_stalled(replay, state)
             score = length = 0
             boundary = game_over = True
-        elif not boundary and data.get("scoreless", 0) >= 90:
+        elif not boundary and (data.get("endgame", {}).get("assisting") or data.get("scoreless", 0) >= 90):
             # 구버전이 90스텝 무득점으로 리플레이를 끊은 상태에서 저장된 경우.
             # 예약 행동은 폐기하고 현재 관측 이력만 복원해 일반 학습으로 복귀한다.
             replay.restore_history(state)
@@ -170,10 +169,9 @@ def learn(args, env, run, stop, writer, store, data, first, build_network, simul
     for step in range(first + 1, args.steps + 1):
         previous = step - 1
         epsilon = epsilon_at(previous, args.warmup)
-        effective_eps = epsilon
         if not boundary:
-            effective_eps, control = endgame.policy(env, epsilon, replay, state)
-            action = select_action(model, state, device, effective_eps, rng, env.action_space.n)
+            endgame.stage2 |= second_wall(score, env.raw[-1])
+            action = select_action(model, state, device, epsilon, rng, env.action_space.n)
         if previous == args.warmup + 1:
             validation_batch = replay.sample(cfg.VALIDATION_SIZE, device)
         if previous > args.warmup and previous % cfg.UPDATE_INTERVAL == 0:
@@ -187,7 +185,7 @@ def learn(args, env, run, stop, writer, store, data, first, build_network, simul
             state, info = env.reset() if game_over else env.resume()
             boundary = game_over = False
         else:
-            nxt, reward, done, timeout, after = env.step(action, frame_control=control)
+            nxt, reward, done, timeout, after = env.step(action)
             game_over = done or timeout
             boundary = game_over or after["lives"] < info["lives"]
             stalled = not boundary and reward == 0 and endgame.scoreless + 1 >= STALL_LIMIT
@@ -257,13 +255,13 @@ def learn(args, env, run, stop, writer, store, data, first, build_network, simul
             fill = 100 * used / replay.size
             writer.add_scalar("train/steps_per_second", speed, step)
             writer.add_scalar("train/epsilon", epsilon, step)
-            writer.add_scalar("train/effective_epsilon", effective_eps, step)
+            writer.add_scalar("train/effective_epsilon", epsilon, step)
             writer.add_scalar("replay/fill_percent", fill, step)
             if log:
                 print(f"{label} | 100% |{log}{best_suffix}", flush=True)
             # TensorBoard는 기존 주기를 유지하고 화면과 텍스트 로그만 간소화한다.
             if end or step % 25_000 == 0:
-                print(f"[TRAIN] {step:>13,} | eps={effective_eps:.4f} | "
+                print(f"[TRAIN] {step:>13,} | eps={epsilon:.4f} | "
                       f"{speed:.1f} steps/s | replay={fill:.1f}%", flush=True)
                 print(f"[GAME]  {game_status(env, endgame.scoreless)}", flush=True)
         if end or step % args.save_interval == 0:
