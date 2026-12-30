@@ -79,7 +79,7 @@ def game_window(env, human):
 def play(model, device, seed, episodes=None, step_budget=None,
          max_frames=EVAL_MAX_FRAMES, render=False, weights=None, human=False,
          actor=None, verbose=True, raw_scores=None, remaining_lives=None, stop=None,
-         build_network=network, progress_label=None):
+         build_network=network, progress_label=None, escape_log=False):
     """전체 게임 평가. 학습 중 검증은 스텝 예산, 최종 평가는 게임 수로 제한한다."""
     if (episodes is None) == (step_budget is None):
         raise ValueError("episodes 또는 step_budget 중 하나만 지정해야 합니다")
@@ -138,8 +138,8 @@ def play(model, device, seed, episodes=None, step_budget=None,
                             simulator = resources.enter_context(environment())
                             simulator.reset(seed=0)
                         if escape is None:
-                            escape = PaddleEscape(simulator, rng, diagnostics=render)
-                            if render:
+                            escape = PaddleEscape(simulator, rng, diagnostics=render and escape_log)
+                            if render and escape_log:
                                 print(f"[ESCAPE] active | lookahead={LOOKAHEAD}", flush=True)
                 if dqn:
                     state, reward, done, timeout, new_info = env.step(

@@ -8,7 +8,7 @@ from atari import EVAL_EPISODES, EVAL_SEED, device_for, network
 from playback import DQN_POLICY, play
 
 
-def evaluate(weights, device, episodes, seed, render=False, human=False, *, build_network=network):
+def evaluate(weights, device, episodes, seed, render=False, human=False, *, escape_log=False, build_network=network):
     """화면 표시 여부와 관계없이 동일한 평가 정책을 사용한다."""
     policy = "human" if human else "random"
     if weights is not None and not human:
@@ -16,7 +16,7 @@ def evaluate(weights, device, episodes, seed, render=False, human=False, *, buil
     print(f"device={device} policy={policy}", flush=True)
     raw_scores = [] if render or human else None
     remaining_lives = [] if render or human else None
-    scores = play(None, device, seed, episodes=episodes, render=render, weights=weights,
+    scores = play(None, device, seed, episodes=episodes, render=render, weights=weights, escape_log=escape_log,
                   build_network=build_network,
                   human=human, raw_scores=raw_scores, remaining_lives=remaining_lives)
     if scores:
@@ -33,6 +33,7 @@ def main(*, build_network=network):
     mode.add_argument("--human", action="store_true", help="직접 플레이 (← → 이동, Space 발사, Esc 종료)")
     mode.add_argument("--weights", type=Path, help="평가할 가중치 파일")
     parser.add_argument("--render", action="store_true")
+    parser.add_argument("--escape-log", action="store_true", help="렌더링 중 [ESCAPE] 진단 로그 출력")
     parser.add_argument("--episodes", type=int, default=EVAL_EPISODES)
     parser.add_argument("--seed", type=int, help="단독 렌더링은 기본 무작위, 그 외에는 고정 시드")
     parser.add_argument("--device", choices=["auto", "cpu", "mps", "cuda"], default="auto")
@@ -55,7 +56,7 @@ def main(*, build_network=network):
         else:
             args.seed = EVAL_SEED
     device = torch.device("cpu") if args.human else device_for(args.device)
-    evaluate(args.weights, device, args.episodes, args.seed, args.render, human=args.human,
+    evaluate(args.weights, device, args.episodes, args.seed, args.render, human=args.human, escape_log=args.escape_log,
              build_network=build_network)
 
 

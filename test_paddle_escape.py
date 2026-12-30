@@ -83,7 +83,13 @@ class TestPaddleEscape(unittest.TestCase):
             info = {"lives": 3}
             live.reset.return_value = (None, info)
             live.step.return_value = (None, 0, False, False, info)
-            play(object(), "cpu", 17, step_budget=2, render=True)
+            with patch("builtins.print") as log:
+                play(object(), "cpu", 17, step_budget=2, render=True)
+                self.assertFalse(escape.call_args.kwargs["diagnostics"])
+                self.assertFalse(any(str(c.args[0]).startswith("[ESCAPE]") for c in log.call_args_list))
+                play(object(), "cpu", 17, step_budget=2, render=True, escape_log=True)
+                self.assertTrue(escape.call_args.kwargs["diagnostics"])
+                self.assertTrue(any(str(c.args[0]).startswith("[ESCAPE] active") for c in log.call_args_list))
             fallback.assert_not_called()
             self.assertEqual(select.call_args.args[3], 0)
             self.assertIs(live.step.call_args.kwargs["frame_control"], escape.return_value)
