@@ -10,7 +10,7 @@ import torch
 from torch.utils.tensorboard import SummaryWriter
 
 import config as cfg
-from endgame import Endgame, WALL_SCORE, second_wall
+from endgame import Endgame, WALL_SCORE, game_status, second_wall
 from dqn import CenteredRMSprop, Replay, epsilon_at, td_values, update
 from atari import CLEAR_SCORE, EVAL_SEED, HISTORY_LENGTH, device_for, environment, network, select_action
 from playback import DQN_POLICY, play
@@ -165,6 +165,7 @@ def learn(args, env, run, stop, writer, store, data, first, build_network, simul
     for step in range(first + 1, args.steps + 1):
         previous = step - 1
         epsilon = epsilon_at(previous, args.warmup)
+        effective_eps = epsilon
         if not boundary:
             effective_eps, control = endgame.policy(env, epsilon, replay, state)
             action = select_action(model, state, device, effective_eps, rng, env.action_space.n)
@@ -245,13 +246,15 @@ def learn(args, env, run, stop, writer, store, data, first, build_network, simul
             fill = 100 * used / replay.size
             writer.add_scalar("train/steps_per_second", speed, step)
             writer.add_scalar("train/epsilon", epsilon, step)
+            writer.add_scalar("train/effective_epsilon", effective_eps, step)
             writer.add_scalar("replay/fill_percent", fill, step)
             if log:
                 print(f"{label} | 100% |{log}{best_suffix}", flush=True)
             # TensorBoard는 기존 주기를 유지하고 화면과 텍스트 로그만 간소화한다.
             if end or step % 25_000 == 0:
-                print(f"[TRAIN] {step:>13,} | eps={epsilon:.4f} | "
+                print(f"[TRAIN] {step:>13,} | eps={effective_eps:.4f} | "
                       f"{speed:.1f} steps/s | replay={fill:.1f}%", flush=True)
+                print(f"[GAME]  {game_status(env, endgame.scoreless)}", flush=True)
         if end or step % args.save_interval == 0:
             before = monotonic()
             store.save(dict(step=step, settings=settings, model=model.state_dict(),

@@ -63,3 +63,24 @@ class EndgameTest(unittest.TestCase):
         env.episode_score = 860
         env.raw = [board(4)]
         self.assertEqual(policy.policy(env, .01, replay, nxt), (0, None))
+
+    def test_stalled_checkpoint_resumes_sampling(self):
+        env = MagicMock()
+        env.episode_score = 431
+        env.raw = [board(1)]
+        policy = Endgame(env, np.random.default_rng(1),
+                         dict(scoreless=350000, assisting=True, pending=[2, 3]))
+        replay = Replay(50)
+        state = np.ones((4, 84, 84), np.uint8)
+        self.assertEqual(policy.policy(env, .01, replay, state), (.10, None))
+        self.assertFalse(policy.escape.pending)
+        self.assertEqual(replay.count, 3)
+        policy.record(replay, state, 2, 1, state, False)
+        self.assertTrue(replay.valid[3])
+        self.assertEqual(policy.scoreless, 0)
+        self.assertEqual(policy.policy(env, .01, replay, state), (0, None))
+
+    def test_stall_schedule(self):
+        from endgame import stall_epsilon
+        self.assertEqual([stall_epsilon(n) for n in (1799, 1800, 2699, 2700, 3599, 3600)],
+                         [0, .01, .01, .05, .05, .10])

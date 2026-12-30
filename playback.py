@@ -6,11 +6,10 @@ import torch
 from atari import (ACTION_REPEAT, EVAL_MAX_FRAMES, RANDOM_ACTION_REPEAT,
                    environment, network, select_action)
 from paddle_escape import LOOKAHEAD, PaddleEscape
+from endgame import EXPLORATION, STALL_STEPS, game_status, stall_epsilon
 
 
-# 6초 무득점이면 다음 패들 충돌에서 반사 경로를 바꾼다.
-STALL_STEPS = 90
-DQN_POLICY = "alternate_rebound_16f_6s_replan_on_score_train_serve"
+DQN_POLICY = "alternate_rebound_16f_6s_eps120_180_240_train_serve"
 
 
 class WindowClosed(Exception):
@@ -130,8 +129,13 @@ def play(model, device, seed, episodes=None, step_budget=None,
                 elif actor is not None:
                     action = actor(state)
                 else:
-                    action = select_action(model, state, device, 0.0, rng, env.action_space.n)
-                    if dqn and scoreless >= STALL_STEPS:
+                    epsilon = stall_epsilon(scoreless) if dqn else 0.0
+                    action = select_action(model, state, device, epsilon, rng, env.action_space.n)
+                    if epsilon:
+                        escape = None
+                        if render and scoreless in EXPLORATION:
+                            print(f"[ESCAPE] {game_status(env, scoreless)} eps={epsilon:.2f}", flush=True)
+                    elif dqn and scoreless >= STALL_STEPS:
                         if simulator is None:
                             simulator = resources.enter_context(environment())
                             simulator.reset(seed=0)
@@ -165,6 +169,8 @@ def play(model, device, seed, episodes=None, step_budget=None,
                         print(f"episode={len(scores)} score={score:g} lives={info['lives']}", flush=True)
                 if total_steps in milestones:
                     mean = f"{np.mean(scores):.2f}" if scores else "N/A"
+                    if dqn and not finished:
+                        print(f"[GAME]  {game_status(env, scoreless)}", flush=True)
                     print(f"{progress_label} | {milestones[total_steps]:3d}% | "
                           f"eval_mean={mean} n={len(scores)}", flush=True)
                 if finished:

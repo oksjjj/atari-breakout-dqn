@@ -3,9 +3,28 @@ from fractions import Fraction
 
 import numpy as np
 
-from atari import CLEAR_SCORE
+from atari import ACTION_REPEAT, CLEAR_SCORE
 from paddle_escape import PaddleEscape
-from playback import STALL_STEPS
+
+
+STEPS_PER_SECOND = 60 // ACTION_REPEAT
+STALL_STEPS = 6 * STEPS_PER_SECOND
+EXPLORATION = {120 * STEPS_PER_SECOND: 0.01, 180 * STEPS_PER_SECOND: 0.05,
+               240 * STEPS_PER_SECOND: 0.10}
+
+
+def stall_epsilon(scoreless):
+    """마지막 득점 또는 생명 손실 이후 게임 시간에 따른 최소 탐색률."""
+    for threshold in reversed(EXPLORATION):
+        if scoreless >= threshold:
+            return EXPLORATION[threshold]
+    return 0.0
+
+
+def game_status(env, scoreless):
+    return (f"score={env.episode_score:g} lives={env.info['lives']} "
+            f"bricks={brick_count(env.raw[-1])} stall={scoreless // STEPS_PER_SECOND:,}s")
+
 
 WALL_SCORE = CLEAR_SCORE // 2
 BRICK_LIMIT = 10
@@ -49,14 +68,16 @@ class Endgame:
         target = CLEAR_SCORE if self.stage2 else WALL_SCORE
         late = (0 < target - score <= 7 * BRICK_LIMIT
                 and 0 < brick_count(env.raw[-1]) <= BRICK_LIMIT)
-        assist = late and self.scoreless >= STALL_STEPS
+        fallback = stall_epsilon(self.scoreless)
+        assist = late and self.scoreless >= STALL_STEPS and not fallback
         if assist and not self.assisting:
             replay.begin_escape(state)
         elif self.assisting and not assist:
             replay.restore_history(state)
             self.escape.reset()
         self.assisting = assist
-        return (0.0 if late else epsilon), (self.escape if assist else None)
+        # 프레임 제어가 끝나면 실제 4프레임 행동을 다시 리플레이에 기록한다.
+        return max(fallback, 0.0 if late else epsilon), (self.escape if assist else None)
 
     def record(self, replay, state, action, reward, nxt, boundary):
         if not self.assisting:
