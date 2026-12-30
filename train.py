@@ -95,9 +95,11 @@ def log_behavior(writer, scores, episode, step, score, length, stages, stage2):
     writer.add_scalar("episode/score", score, step)
     writer.add_scalar("episode/mean100", mean, step)
     writer.add_scalar("episode/length", length, step)
-    print(f"step={step:,} episode={episode:,} behavior_score={score:g} "
-          f"mean100={mean:.2f} delta100={delta} "
-          f"stage2_rate={stage_rate:.1%} clear_rate={clear_rate:.1%} length={length:,}", flush=True)
+    print(f"[EP]    {step:>13,} | ep={episode:>7,} | score={score:>3g} | "
+          f"mean100={mean:6.2f} | len={length:>6,}", flush=True)
+    if episode == 1 or episode % 10 == 0:
+        print(f"[TREND] {step:>13,} | delta100={delta} | "
+              f"stage2={stage_rate:.1%} | clear={clear_rate:.1%}", flush=True)
 
 
 def learn(args, env, run, stop, writer, store, data, first, build_network, simulator):
@@ -211,11 +213,11 @@ def learn(args, env, run, stop, writer, store, data, first, build_network, simul
             start += monotonic() - before
             if not stop.requested:
                 writer.add_scalar("validation/episodes", len(results), step)
-                log = " eval_mean=N/A"
+                log = " eval_mean=N/A n=0"
                 if results:
                     mean = float(np.mean(results))
                     writer.add_scalar("validation/mean_score", mean, step)
-                    log = f" eval_mean={mean:.2f} episodes={len(results)}"
+                    log = f" eval_mean={mean:.2f} n={len(results)}"
                     if best_policy != DQN_POLICY:
                         best_suffix = " recheck=pending" + best_fields(best_score, best_step)
                     elif mean > best_score:
@@ -242,11 +244,14 @@ def learn(args, env, run, stop, writer, store, data, first, build_network, simul
             writer.add_scalar("train/steps_per_second", speed, step)
             writer.add_scalar("train/epsilon", epsilon, step)
             writer.add_scalar("replay/fill_percent", fill, step)
-            print(f"step={step:,}{log} eps={epsilon:.4f} steps/s={speed:.1f} "
-                  f"replay={used:,}({fill:.1f}%){best_suffix}", flush=True)
+            if log:
+                print(f"[EVAL]  step={step:,}{log}{best_suffix}", flush=True)
+            # TensorBoard는 기존 주기를 유지하고 화면과 텍스트 로그만 간소화한다.
+            if end or step % 25_000 == 0:
+                print(f"[TRAIN] {step:>13,} | eps={epsilon:.4f} | "
+                      f"{speed:.1f} steps/s | replay={fill:.1f}%", flush=True)
         if end or step % args.save_interval == 0:
             before = monotonic()
-            print(f"saving step={step:,}", flush=True)
             store.save(dict(step=step, settings=settings, model=model.state_dict(),
                             target=target.state_dict(), optimizer=optimizer.state_dict(),
                             best=best_score, best_step=best_step, best_policy=best_policy,
@@ -257,7 +262,7 @@ def learn(args, env, run, stop, writer, store, data, first, build_network, simul
             save_snapshot(model, run, "latest")
             writer.flush()
             start += monotonic() - before
-            print(f"saved step={step:,} resume={run}", flush=True)
+            print(f"[SAVE]  {step:>13,} | saved" + (f" resume={run}" if end else ""), flush=True)
             if stop.requested:
                 break
 

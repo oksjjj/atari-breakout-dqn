@@ -24,7 +24,7 @@ def restore_best_step(run, data):
     if path.is_file():
         with path.open(encoding="utf-8", errors="replace") as lines:
             for line in lines:
-                match = re.match(r"^step=([0-9,]+) .*\bbest=True\s*$", line)
+                match = re.match(r"^(?:\[EVAL\]\s+)?step=([0-9,]+) .*\bbest=True\s*$", line)
                 if match:
                     step = int(match[1].replace(",", ""))
                     if step <= data["step"]:
@@ -34,7 +34,7 @@ def restore_best_step(run, data):
 
 def best_fields(score, step):
     step_text = f"{step:,}" if step is not None else "N/A"
-    return f" best_score={score:.2f} best_step={step_text}"
+    return f" best={score:.2f}@{step_text}"
 
 
 def atomic_save(data, path):
