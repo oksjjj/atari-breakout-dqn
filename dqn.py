@@ -70,15 +70,9 @@ class Replay:
             self._store(nxt[-1], 0, 0, False, False)
             self.first = self.count
 
-    def begin_escape(self, state):
-        # 마지막 정상 행동의 실제 도착 화면이다. 생명을 잃은 것이 아니므로
-        # 직전 행동의 terminal을 바꾸지 않고 이 화면 자체의 샘플링만 막는다.
-        self._store(state[-1], 0, 0, False, False)
+    def restore_history(self, state):
+        """구버전의 개입 구간에서 재개할 때만 다음 add에 필요한 이력을 채운다."""
         self.first = self.count
-
-    def end_escape(self, state):
-        # 다음 add가 state[-1]을 저장한다. 앞선 관측만 이력 전용으로 남겨
-        # 정책이 실제로 본 네 장을 복원하고 개입 이전과 연결되지 않게 한다.
         for frame in state[:-1]:
             self._store(frame, 0, 0, False, False)
 

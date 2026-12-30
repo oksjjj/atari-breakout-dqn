@@ -12,8 +12,7 @@ from torch.utils.tensorboard import SummaryWriter
 import config as cfg
 from dqn import CenteredRMSprop, Replay, epsilon_at, td_values, update
 from atari import CLEAR_SCORE, EVAL_SEED, HISTORY_LENGTH, device_for, environment, network, select_action
-from playback import DQN_POLICY, STALL_STEPS, play
-from paddle_escape import PaddleEscape
+from playback import DQN_POLICY, play
 from runtime import best_fields, restore_best_step
 from runtime import Checkpoint, capture, compact, expand, restore, save_snapshot, session
 
@@ -22,8 +21,7 @@ def train(args, *, build_network=network):
     with session(args.resume) as (run, stop):
         # 이전 실행의 resume.sqlite에 저장된 모델 식별자를 유지한다.
         store = Checkpoint(run, "DQN_Large")
-        with closing(store.db), environment(training=True) as env, environment() as simulator:
-            simulator.reset(seed=0)
+        with closing(store.db), environment(training=True) as env:
             data = store.load() if args.resume else None
             if data:
                 target_steps = args.steps
@@ -36,7 +34,7 @@ def train(args, *, build_network=network):
             if args.steps <= first:
                 raise ValueError(f"--steps는 현재 스텝 {first:,}보다 큰 총 목표값이어야 합니다.")
             with SummaryWriter(str(run), purge_step=first + 1 if data else None) as writer:
-                learn(args, env, run, stop, writer, store, data, first, build_network, simulator)
+                learn(args, env, run, stop, writer, store, data, first, build_network)
 
 
 def recheck_best(run, device, budget, stop, seed, build_network=network):
@@ -77,7 +75,7 @@ def resume_best(run, data, args, device, stop, build_network=network):
     return score, step, policy, seed
 
 
-def learn(args, env, run, stop, writer, store, data, first, build_network, simulator):
+def learn(args, env, run, stop, writer, store, data, first, build_network):
     device = device_for(args.device)
     rng = np.random.default_rng(args.seed)
     torch.manual_seed(args.seed)
@@ -92,11 +90,6 @@ def learn(args, env, run, stop, writer, store, data, first, build_network, simul
     target = deepcopy(model).eval()
     optimizer = CenteredRMSprop(model.parameters(), lr=args.lr)
     replay = Replay(args.capacity, rng)
-    escape = PaddleEscape(simulator, rng)
-    # 이전 체크포인트는 무득점 이력이 없으므로 재개 시점부터 센다.
-    scoreless = data.get("scoreless", 0) if data else 0
-    if data:
-        escape.pending.extend(data.get("escape_pending", ()))
     scores = deque(maxlen=100)
     validation_batch = None
     if data:
@@ -117,10 +110,12 @@ def learn(args, env, run, stop, writer, store, data, first, build_network, simul
         env.episode_score = score
         if score >= CLEAR_SCORE:  # 이전 버전에서 이미 클리어한 채 저장한 게임
             boundary = game_over = True
-            scoreless = 0
-            escape.pending.clear()
             scores.append(score)
             score = length = 0
+        elif not boundary and data.get("scoreless", 0) >= 90:
+            # 구버전이 90스텝 무득점으로 리플레이를 끊은 상태에서 저장된 경우.
+            # 예약 행동은 폐기하고 현재 관측 이력만 복원해 일반 학습으로 복귀한다.
+            replay.restore_history(state)
         rng.bit_generator.state = data["rng"]
         torch.set_rng_state(data["torch_rng"])
         data.clear()
@@ -137,11 +132,8 @@ def learn(args, env, run, stop, writer, store, data, first, build_network, simul
     for step in range(first + 1, args.steps + 1):
         previous = step - 1
         epsilon = epsilon_at(previous, args.warmup)
-        assisting = not boundary and scoreless >= STALL_STEPS
         if not boundary:
-            # 평가와 동일하게 보조 제어의 기본 행동은 Greedy로 선택한다.
-            action = select_action(model, state, device, 0.0 if assisting else epsilon,
-                                   rng, env.action_space.n)
+            action = select_action(model, state, device, epsilon, rng, env.action_space.n)
         if previous == args.warmup + 1:
             validation_batch = replay.sample(cfg.VALIDATION_SIZE, device)
         if previous > args.warmup and previous % cfg.UPDATE_INTERVAL == 0:
@@ -153,20 +145,10 @@ def learn(args, env, run, stop, writer, store, data, first, build_network, simul
             state, info = env.reset() if game_over else env.resume()
             boundary = game_over = False
         else:
-            nxt, reward, done, timeout, after = env.step(
-                action, frame_control=escape if assisting else None)
+            nxt, reward, done, timeout, after = env.step(action)
             game_over = done or timeout
             boundary = game_over or after["lives"] < info["lives"]
-            scoreless = 0 if reward > 0 or boundary else scoreless + 1
-            if not assisting:
-                replay.add(state, action, reward, nxt, boundary)
-                if scoreless == STALL_STEPS:
-                    replay.begin_escape(nxt)
-            elif not scoreless:
-                escape.pending.clear()
-                if not boundary:
-                    replay.end_escape(nxt)
-                # 생명 손실·게임 종료 시에는 resume/reset이 새 관측 이력을 만든다.
+            replay.add(state, action, reward, nxt, boundary)
             state, info = nxt, after
             score += reward
             length += 1
@@ -236,7 +218,6 @@ def learn(args, env, run, stop, writer, store, data, first, build_network, simul
                             target=target.state_dict(), optimizer=optimizer.state_dict(),
                             best=best_score, best_step=best_step, best_policy=best_policy,
                             validation_seed=validation_seed, scores=list(scores), rng=rng.bit_generator.state,
-                            scoreless=scoreless, escape_pending=list(escape.pending),
                             episode=(score, length, boundary, game_over), env=capture(env),
                             validation=compact(validation_batch)), replay)
             save_snapshot(model, run, "latest")
