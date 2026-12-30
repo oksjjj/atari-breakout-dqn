@@ -51,10 +51,10 @@ def recheck_best(run, device, budget, stop, seed, build_network=network):
     if stop.requested:
         return None
     if not results:
-        print(f"{label} | 100% | eval_mean=N/A n=0", flush=True)
+        print(f"{label} | 100% | eval_mean=N/A n=0 skipped={results.skipped}", flush=True)
         return None
     mean = float(np.mean(results))
-    print(f"{label} | 100% | eval_mean={mean:.2f} n={len(results)}", flush=True)
+    print(f"{label} | 100% | eval_mean={mean:.2f} n={len(results)} skipped={results.skipped}", flush=True)
     return mean
 
 
@@ -225,11 +225,12 @@ def learn(args, env, run, stop, writer, store, data, first, build_network):
             start += monotonic() - before
             if not stop.requested:
                 writer.add_scalar("validation/episodes", len(results), step)
-                log = " eval_mean=N/A n=0"
+                writer.add_scalar("validation/skipped", results.skipped, step)
+                log = f" eval_mean=N/A n=0 skipped={results.skipped}"
                 if results:
                     mean = float(np.mean(results))
                     writer.add_scalar("validation/mean_score", mean, step)
-                    log = f" eval_mean={mean:.2f} n={len(results)}"
+                    log = f" eval_mean={mean:.2f} n={len(results)} skipped={results.skipped}"
                     if best_policy != DQN_POLICY:
                         best_suffix = " recheck=pending" + best_fields(best_score, best_step)
                     elif mean > best_score:

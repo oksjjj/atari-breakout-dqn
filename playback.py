@@ -6,10 +6,18 @@ import torch
 from atari import (ACTION_REPEAT, EVAL_MAX_FRAMES, RANDOM_ACTION_REPEAT,
                    environment, network, select_action)
 from paddle_escape import LOOKAHEAD, PaddleEscape
-from endgame import STALL_STEPS, game_status
+from endgame import STEPS_PER_SECOND, STALL_STEPS, game_status
 
 
-DQN_POLICY = "greedy_random_contact5_16f_6s_train_serve"
+DQN_POLICY = "greedy_random_contact5_16f_6s_train_serve_skip360"
+EVAL_STALL_LIMIT = 360 * STEPS_PER_SECOND
+
+
+class Scores(list):
+    """완료한 게임의 점수만 집계하고 무득점으로 중단한 횟수는 따로 센다."""
+    def __init__(self):
+        super().__init__()
+        self.skipped = 0
 
 
 class WindowClosed(Exception):
@@ -86,7 +94,7 @@ def play(model, device, seed, episodes=None, step_budget=None,
     # DQN 검증은 전체 스텝 예산만 적용하고 개별 게임은 렌더링처럼 진행한다.
     if render or human or (actor is None and (model is not None or weights is not None)):
         max_frames = None
-    scores = []
+    scores = Scores()
     repeat = RANDOM_ACTION_REPEAT if model is None and weights is None and actor is None else ACTION_REPEAT
     if human:
         repeat = 1
@@ -156,7 +164,11 @@ def play(model, device, seed, episodes=None, step_budget=None,
                         scoreless += 1
                 info = new_info
                 finished = done or timeout or (max_frames is not None and steps * repeat >= max_frames)
-                if finished:
+                if dqn and not render and not finished and scoreless >= EVAL_STALL_LIMIT:
+                    scores.skipped += 1
+                    print(f"[STALL] eval {game_status(env, scoreless)} | skipped", flush=True)
+                    finished = True
+                elif finished:
                     if raw_scores is not None:
                         raw_scores.append(score)
                     if remaining_lives is not None:
@@ -168,8 +180,9 @@ def play(model, device, seed, episodes=None, step_budget=None,
                     mean = f"{np.mean(scores):.2f}" if scores else "N/A"
                     if dqn and not finished:
                         print(f"[GAME]  {game_status(env, scoreless)}", flush=True)
+                    suffix = f" skipped={scores.skipped}" if dqn and not render else ""
                     print(f"{progress_label} | {milestones[total_steps]:3d}% | "
-                          f"eval_mean={mean} n={len(scores)}", flush=True)
+                          f"eval_mean={mean} n={len(scores)}{suffix}", flush=True)
                 if finished:
                     break
                 if step_budget is not None and total_steps >= step_budget:

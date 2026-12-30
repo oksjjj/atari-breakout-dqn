@@ -50,3 +50,38 @@ class EvalProgressTest(unittest.TestCase):
         self.assertIsNone(env.step.call_args_list[89].kwargs["frame_control"])
         self.assertTrue(all(c.kwargs["frame_control"] is escape.return_value
                             for c in env.step.call_args_list[90:]))
+
+    @patch("playback.game_status", return_value="stall=360s")
+    @patch("playback.PaddleEscape")
+    @patch("playback.select_action", return_value=0)
+    @patch("playback.environment")
+    def test_skip_at_360_seconds(self, environment, select, escape, status):
+        env = environment.return_value.__enter__.return_value
+        environment.side_effect = [environment.return_value, MagicMock()]
+        info = {"lives": 5}
+        env.reset.return_value = (None, info)
+        env.step.side_effect = [(None, 0, False, False, info)] * 5400 + [(None, 7, True, False, info)]
+        with patch("builtins.print") as log:
+            scores = play(object(), "cpu", 10, step_budget=5401)
+        self.assertEqual(scores, [7])
+        self.assertEqual(scores.skipped, 1)
+        status.assert_called_once_with(env, 5400)
+        log.assert_called_once_with("[STALL] eval stall=360s | skipped", flush=True)
+        self.assertEqual([c.kwargs["seed"] for c in env.reset.call_args_list], [10, 11])
+
+    @patch("playback.EVAL_STALL_LIMIT", 2)
+    @patch("playback.game_status", return_value="stall")
+    @patch("playback.select_action", return_value=0)
+    @patch("playback.environment")
+    def test_all_skipped_or_render(self, environment, select, status):
+        env = environment.return_value.__enter__.return_value
+        info = {"lives": 5}
+        env.reset.return_value = (None, info)
+        env.step.return_value = (None, 0, False, False, info)
+        with patch("builtins.print"):
+            scores = play(object(), "cpu", 1, episodes=2)
+        self.assertEqual(scores, [])
+        self.assertEqual(scores.skipped, 2)
+        with patch("playback.game_window"):
+            rendered = play(object(), "cpu", 1, step_budget=4, render=True)
+        self.assertEqual(rendered.skipped, 0)

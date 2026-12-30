@@ -19,7 +19,10 @@ def evaluate(weights, device, episodes, seed, render=False, human=False, *, esca
     scores = play(None, device, seed, episodes=episodes, render=render, weights=weights, escape_log=escape_log,
                   build_network=build_network,
                   human=human, raw_scores=raw_scores, remaining_lives=remaining_lives)
-    if scores:
+    if weights is not None and not render and not human:
+        mean = f"{np.mean(scores):.2f}" if scores else "N/A"
+        print(f"mean={mean} n={len(scores)} skipped={scores.skipped}")
+    elif scores:
         if render or human:
             print(f"mean_score={np.mean(raw_scores):.2f} mean_lives={np.mean(remaining_lives):.2f}")
         else:
