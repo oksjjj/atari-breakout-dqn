@@ -1,4 +1,6 @@
 """학습용 Breakout 벽돌 수 판정과 후반부 행동 제어."""
+from fractions import Fraction
+
 import numpy as np
 
 from atari import CLEAR_SCORE
@@ -25,12 +27,19 @@ class Endgame:
         saved = saved or {}
         self.escape = PaddleEscape(simulator, rng)
         self.escape.pending.extend(saved.get("pending", ()))
+        if saved.get("previous") is not None:
+            direction, num, den = saved["previous"]
+            self.escape.previous = (direction, Fraction(num, den))
         self.scoreless = saved.get("scoreless", 0)
         self.assisting = saved.get("assisting", False)
         self.stage2 = saved.get("stage2", False)
 
     def snapshot(self):
-        return dict(scoreless=self.scoreless, assisting=self.assisting,
+        previous = None
+        if self.escape.previous is not None:
+            direction, slope = self.escape.previous
+            previous = (direction, slope.numerator, slope.denominator)
+        return dict(previous=previous, scoreless=self.scoreless, assisting=self.assisting,
                     pending=list(self.escape.pending), stage2=self.stage2)
 
     def policy(self, env, epsilon, replay, state):
@@ -45,7 +54,7 @@ class Endgame:
             replay.begin_escape(state)
         elif self.assisting and not assist:
             replay.restore_history(state)
-            self.escape.pending.clear()
+            self.escape.reset()
         self.assisting = assist
         return (0.0 if late else epsilon), (self.escape if assist else None)
 
@@ -56,7 +65,7 @@ class Endgame:
             if self.assisting and not boundary:
                 replay.restore_history(nxt)
             self.assisting = False
-            self.escape.pending.clear()
+            self.escape.reset()
             self.scoreless = 0
         else:
             self.scoreless += 1

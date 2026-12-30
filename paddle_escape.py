@@ -7,20 +7,23 @@ import numpy as np
 
 def ball_row(frame):
     # 원본 210x160 화면에서 벽과 패들(189행)을 제외한 하단의 빨간 공.
-    rows = np.flatnonzero((frame[140:189, 8:152, 0] == 200).any(axis=1))
-    return 140 + int(rows[0]) if rows.size else None
+    rows = np.flatnonzero((frame[120:189, 8:152, 0] == 200).any(axis=1))
+    return 120 + int(rows[0]) if rows.size else None
 
 
-LOOKAHEAD = 8
+LOOKAHEAD = 16
 
 
 def movements(noop):
-    """좌우 이동 시작 시점과 지속 시간을 한 프레임 단위로 바꾼다."""
+    """한 프레임 단위의 출발·정지·역방향 전환을 제한된 후보로 비교한다."""
     yield (noop,) * LOOKAHEAD
-    for direction in (2, 3):
-        for start in range(LOOKAHEAD):
-            for end in range(start + 1, LOOKAHEAD + 1):
-                yield (noop,) * start + (direction,) * (end - start) + (noop,) * (LOOKAHEAD - end)
+    for direction, opposite in ((2, 3), (3, 2)):
+        yield (direction,) * LOOKAHEAD
+        for n in range(1, LOOKAHEAD):
+            rest = LOOKAHEAD - n
+            yield (direction,) * n + (noop,) * rest
+            yield (noop,) * n + (direction,) * rest
+            yield (direction,) * n + (opposite,) * rest
 
 
 def reflection(ale, noop, x, y):
@@ -60,18 +63,26 @@ def contact(ale, actions, plan):
 
 
 class PaddleEscape:
-    def __init__(self, simulator, rng):
+    def __init__(self, simulator, rng, *, diagnostics=False):
         self.ale = simulator.env.unwrapped.ale
         self.actions = self.ale.getMinimalActionSet()
         self.rng = rng
         self.pending = deque()
+        self.diagnostics = diagnostics
+        self.previous = None
+        self.reported_empty = False
+
+    def reset(self):
+        self.pending.clear()
+        self.previous = None
+        self.reported_empty = False
 
     def choose(self, env, greedy):
         if self.pending:
             return self.pending.popleft()
 
         before, now = map(ball_row, env.raw)
-        if before is None or now is None or now <= before or now < 155:
+        if before is None or now is None or now <= before:
             return greedy
         # 패들까지 거리가 멀면 시뮬레이션을 생략한다.
         if now + LOOKAHEAD * (now - before) < 185:
@@ -89,13 +100,36 @@ class PaddleEscape:
                 positions.setdefault(offset, plan[:count])
 
         if not directions:
+            if self.diagnostics and not self.reported_empty:
+                print("[ESCAPE] directions=0 angles=0 positions=0 | greedy", flush=True)
+                self.reported_empty = True
             return greedy
-        # 후보가 많은 방향이나 각도에 확률이 쏠리지 않도록 세 단계로 추첨한다.
-        angles = self._sample(directions)
-        positions = self._sample(angles)
-        self.pending.extend(self._sample(positions))
+
+        self.reported_empty = False
+        num_dirs = len(directions)
+        num_angles = sum(map(len, directions.values()))
+        num_positions = sum(len(group) for angles in directions.values() for group in angles.values())
+        # 직전 방향과 기울기가 모두 일치하는 경로만 제외한다. 유일한 경로는 보존한다.
+        excluded = False
+        if self.previous is not None and num_angles > 1:
+            last_dir, last_slope = self.previous
+            if last_slope in directions.get(last_dir, {}):
+                del directions[last_dir][last_slope]
+                if not directions[last_dir]:
+                    del directions[last_dir]
+                excluded = True
+
+        direction, angles = self._sample(directions)
+        slope, positions = self._sample(angles)
+        offset, plan = self._sample(positions)
+        self.previous = (direction, slope)
+        self.pending.extend(plan)
+        if self.diagnostics:
+            side = {-1: "left", 0: "vertical", 1: "right"}[direction]
+            print(f"[ESCAPE] directions={num_dirs} angles={num_angles} positions={num_positions} "
+                  f"| {side} slope={slope} offset={offset} excluded={excluded}", flush=True)
         return self.pending.popleft()
 
     def _sample(self, groups):
-        options = tuple(groups.values())
+        options = tuple(groups.items())
         return options[int(self.rng.integers(len(options)))]

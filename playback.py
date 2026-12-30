@@ -5,12 +5,12 @@ import torch
 
 from atari import (ACTION_REPEAT, EVAL_MAX_FRAMES, RANDOM_ACTION_REPEAT,
                    environment, network, select_action)
-from paddle_escape import PaddleEscape
+from paddle_escape import LOOKAHEAD, PaddleEscape
 
 
 # 6초 무득점이면 다음 패들 충돌에서 반사 경로를 바꾼다.
 STALL_STEPS = 90
-DQN_POLICY = "random_direction_angle_contact_frame_6s_replan_on_score_train_serve"
+DQN_POLICY = "alternate_rebound_16f_6s_replan_on_score_train_serve"
 
 
 class WindowClosed(Exception):
@@ -136,7 +136,9 @@ def play(model, device, seed, episodes=None, step_budget=None,
                             simulator = resources.enter_context(environment())
                             simulator.reset(seed=0)
                         if escape is None:
-                            escape = PaddleEscape(simulator, rng)
+                            escape = PaddleEscape(simulator, rng, diagnostics=render)
+                            if render:
+                                print(f"[ESCAPE] active | lookahead={LOOKAHEAD}", flush=True)
                 if dqn:
                     state, reward, done, timeout, new_info = env.step(
                         action, match_training_serve=True, frame_control=escape)
