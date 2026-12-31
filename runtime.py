@@ -159,7 +159,7 @@ class Checkpoint:
         if not row:
             raise ValueError("완료된 저장 시점이 없습니다.")
         data = unpack(row[0])
-        if data["algorithm"] != self.algorithm or data["format"] not in (1, 2):
+        if data["algorithm"] != self.algorithm or data["format"] != 1:
             raise ValueError("알고리즘 또는 저장 형식이 일치하지 않습니다.")
         return data
 
@@ -187,16 +187,11 @@ class Checkpoint:
             self.saved = replay.count
 
     def restore_replay(self, replay, data, device):
+        replay.count = self.saved = data["count"]
+        replay.first = data["first"]
         replay.buffer_index = data["buffer_index"]
         if data["buffer"] is not None:
             replay.buffer = expand(data["buffer"], device)
-        if data["format"] == 2:
-            from migrate_replay import restore_fifo
-            restore_fifo(self, replay, data["partitions"])
-            self.saved = 0  # 첫 저장에서 재배열한 전체 블록을 같은 트랜잭션으로 교체한다.
-            return
-        replay.count = self.saved = data["count"]
-        replay.first = data["first"]
         used = min(replay.count, replay.size)
         for start in range(0, used, self.block):
             row = self.db.execute("SELECT data FROM state WHERE id=?", (start // self.block,)).fetchone()
