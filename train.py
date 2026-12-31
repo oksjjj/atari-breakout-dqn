@@ -10,9 +10,8 @@ import torch
 from torch.utils.tensorboard import SummaryWriter
 
 import config as cfg
-from endgame import STALL_LIMIT, Endgame, WALL_SCORE, brick_count, game_status, second_wall
-from partitioned import PartitionedReplay, bucket
-from dqn import CenteredRMSprop, epsilon_at, td_values, update
+from endgame import STALL_LIMIT, Endgame, WALL_SCORE, game_status, second_wall
+from dqn import CenteredRMSprop, Replay, epsilon_at, td_values, update
 from atari import CLEAR_SCORE, EVAL_SEED, HISTORY_LENGTH, device_for, environment, network, select_action
 from playback import DQN_POLICY, play
 from runtime import best_fields, restore_best_step
@@ -116,7 +115,7 @@ def learn(args, env, run, stop, writer, store, data, first, build_network):
     model.to(device)
     target = deepcopy(model).eval()
     optimizer = CenteredRMSprop(model.parameters(), lr=args.lr)
-    replay = PartitionedReplay(args.capacity, rng)
+    replay = Replay(args.capacity, rng)
     scores = deque(maxlen=200)
     stages = deque(maxlen=100)
     endgame = Endgame(data.get("endgame") if data else None)
@@ -150,11 +149,14 @@ def learn(args, env, run, stop, writer, store, data, first, build_network):
             endgame.discard_stalled(replay, state)
             score = length = 0
             boundary = game_over = True
+        elif not boundary and (data.get("endgame", {}).get("assisting") or data.get("scoreless", 0) >= 90):
+            # 구버전이 90스텝 무득점으로 리플레이를 끊은 상태에서 저장된 경우.
+            # 예약 행동은 폐기하고 현재 관측 이력만 복원해 일반 학습으로 복귀한다.
+            replay.restore_history(state)
         rng.bit_generator.state = data["rng"]
         torch.set_rng_state(data["torch_rng"])
         data.clear()
-        print(f"[REPLAY] {replay.summary()}", flush=True)
-        print(f"resumed step={first:,} replay={sum(replay.occupied()):,}", flush=True)
+        print(f"resumed step={first:,} replay={min(replay.count, replay.size):,}", flush=True)
     else:
         state, info = env.reset(seed=args.seed, random_start=False)
         boundary = game_over = False
@@ -169,7 +171,6 @@ def learn(args, env, run, stop, writer, store, data, first, build_network):
         epsilon = epsilon_at(previous, args.warmup)
         if not boundary:
             endgame.stage2 |= second_wall(score, env.raw[-1])
-            region = bucket(endgame.stage2, brick_count(env.raw[-1]))
             action = select_action(model, state, device, epsilon, rng, env.action_space.n)
         if previous == args.warmup + 1:
             validation_batch = replay.sample(cfg.VALIDATION_SIZE, device)
@@ -190,7 +191,6 @@ def learn(args, env, run, stop, writer, store, data, first, build_network):
             stalled = not boundary and reward == 0 and endgame.scoreless + 1 >= STALL_LIMIT
             if stalled:
                 boundary = game_over = True
-            replay.route(region, state)
             endgame.record(replay, state, action, reward, nxt, boundary)
             state, info = nxt, after
             score += reward
@@ -252,7 +252,7 @@ def learn(args, env, run, stop, writer, store, data, first, build_network):
         end = stop.requested or step == args.steps
         if end or log or step % cfg.PROGRESS_INTERVAL == 0:
             speed = (step-first) / max(monotonic()-start, 1e-9)
-            used = sum(replay.occupied())
+            used = min(replay.count, replay.size)
             fill = 100 * used / replay.size
             writer.add_scalar("train/steps_per_second", speed, step)
             writer.add_scalar("train/epsilon", epsilon, step)
@@ -264,7 +264,6 @@ def learn(args, env, run, stop, writer, store, data, first, build_network):
             if end or step % 25_000 == 0:
                 print(f"[TRAIN] {step:>13,} | eps={epsilon:.4f} | "
                       f"{speed:.1f} steps/s | replay={fill:.1f}%", flush=True)
-                print(f"[REPLAY] {replay.summary()}", flush=True)
                 print(f"[GAME]  {game_status(env, endgame.scoreless)}", flush=True)
         if end or step % args.save_interval == 0:
             before = monotonic()
