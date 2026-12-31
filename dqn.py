@@ -41,13 +41,13 @@ class Replay:
         self.size = size
         self.rng = np.random.default_rng() if rng is None else rng
         self.count = 0
-        self.frames = np.empty((size, SCREEN_SIZE, SCREEN_SIZE), np.uint8)
-        self.start = np.empty(size, np.int64)
-        self.actions = np.empty(size, np.int64)
-        self.rewards = np.empty(size, np.float32)
-        self.terminal = np.empty(size, np.bool_)
+        self.frames = np.zeros((size, SCREEN_SIZE, SCREEN_SIZE), np.uint8)
+        self.start = np.zeros(size, np.int64)
+        self.actions = np.zeros(size, np.int64)
+        self.rewards = np.zeros(size, np.float32)
+        self.terminal = np.zeros(size, np.bool_)
         # terminal 상태(도착 화면) 자체에는 에이전트의 행동이 없다.
-        self.valid = np.empty(size, np.bool_)
+        self.valid = np.zeros(size, np.bool_)
         self.first = 0
         self.buffer = None
         self.buffer_index = 0

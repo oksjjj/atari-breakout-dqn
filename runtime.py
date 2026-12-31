@@ -152,55 +152,78 @@ class Checkpoint:
         self.db = sqlite3.connect(run / "resume.sqlite")
         self.db.execute("CREATE TABLE IF NOT EXISTS state (id INTEGER PRIMARY KEY, data BLOB)")
         self.algorithm = algorithm
-        self.saved = 0
+        self.positions = {}
 
     def load(self):
         row = self.db.execute("SELECT data FROM state WHERE id=-1").fetchone()
         if not row:
             raise ValueError("완료된 저장 시점이 없습니다.")
         data = unpack(row[0])
-        if data["algorithm"] != self.algorithm or data["format"] != 1:
+        if data["algorithm"] != self.algorithm or data["format"] not in (1, 2):
             raise ValueError("알고리즘 또는 저장 형식이 일치하지 않습니다.")
         return data
+
+    def _blocks(self, replay, changed):
+        # 여러 구간이 한 블록을 공유할 수 있으므로 블록마다 한 번만 저장한다.
+        if hasattr(replay, "rings"):
+            regions = zip(replay.offsets, replay.rings, replay.occupied())
+        else:
+            regions = [(0, replay, min(replay.count, replay.size))]
+        ends, dirty = {}, set()
+        for base, ring, used in regions:
+            if not used:
+                continue
+            for i in range(base // self.block, (base + used - 1) // self.block + 1):
+                ends[i] = min(base + used, (i + 1) * self.block)
+            if not changed:
+                continue
+            length = min(ring.count - self.positions.get(base, 0), ring.size)
+            begin = (ring.count - length) % ring.size
+            for lo, hi in [(begin, min(begin + length, ring.size)),
+                           (0, max(0, begin + length - ring.size))]:
+                if lo < hi:
+                    dirty.update(range((base + lo) // self.block, (base + hi - 1) // self.block + 1))
+        for i in sorted(dirty if changed else ends):
+            yield i, slice(i * self.block, ends[i])
+
+    def _remember(self, replay):
+        self.positions = (dict(zip(replay.offsets, (r.count for r in replay.rings)))
+                          if hasattr(replay, "rings") else {0: replay.count})
 
     def save(self, data, replay=None):
         data = dict(data, format=1, algorithm=self.algorithm, torch_rng=torch.get_rng_state())
         with self.db:
             if replay is not None:
-                data.update(count=replay.count, first=replay.first, buffer_index=replay.buffer_index,
-                            buffer=compact(replay.buffer))
-                # 순환 경계를 넘으면 배열 끝과 시작 부분을 모두 기록한다.
-                length = min(replay.count - self.saved, replay.size)
-                begin = (replay.count - length) % replay.size
-                used = min(replay.size, replay.count)
-                for lo, hi in [(begin, min(begin + length, replay.size)),
-                               (0, max(0, begin + length - replay.size))]:
-                    if lo >= hi:
-                        continue
-                    for i in range(lo // self.block, (hi - 1) // self.block + 1):
-                        sl = slice(i * self.block, min(used, (i + 1) * self.block))
-                        chunk = b"".join(getattr(replay, k)[sl].tobytes() for k in self.fields)
-                        self.db.execute("INSERT OR REPLACE INTO state VALUES (?,?)",
-                                        (i, zlib.compress(chunk, 1)))
+                data.update(buffer_index=replay.buffer_index, buffer=compact(replay.buffer))
+                if hasattr(replay, "rings"):
+                    data.update(format=2, partitions=replay.metadata())
+                else:
+                    data.update(count=replay.count, first=replay.first)
+                for i, sl in self._blocks(replay, changed=True):
+                    chunk = b"".join(getattr(replay, k)[sl].tobytes() for k in self.fields)
+                    self.db.execute("INSERT OR REPLACE INTO state VALUES (?,?)",
+                                    (i, zlib.compress(chunk, 1)))
             self.db.execute("INSERT OR REPLACE INTO state VALUES (-1,?)", (pack(data),))
         if replay is not None:
-            self.saved = replay.count
+            self._remember(replay)
 
     def restore_replay(self, replay, data, device):
-        replay.count = self.saved = data["count"]
-        replay.first = data["first"]
+        if hasattr(replay, "rings"):
+            replay.resume(data)
+        else:
+            replay.count, replay.first = data["count"], data["first"]
+        self._remember(replay)
         replay.buffer_index = data["buffer_index"]
         if data["buffer"] is not None:
             replay.buffer = expand(data["buffer"], device)
-        used = min(replay.count, replay.size)
-        for start in range(0, used, self.block):
-            row = self.db.execute("SELECT data FROM state WHERE id=?", (start // self.block,)).fetchone()
+        for i, sl in self._blocks(replay, changed=False):
+            row = self.db.execute("SELECT data FROM state WHERE id=?", (i,)).fetchone()
             if not row:
                 raise ValueError("저장된 리플레이 블록이 누락되었습니다.")
             chunk = zlib.decompress(row[0])
             offset = 0
             for key in self.fields:
-                dest = getattr(replay, key)[start:min(start + self.block, used)]
+                dest = getattr(replay, key)[sl]
                 dest[:] = np.frombuffer(chunk, dest.dtype, dest.size, offset).reshape(dest.shape)
                 offset += dest.nbytes
             if offset != len(chunk):
